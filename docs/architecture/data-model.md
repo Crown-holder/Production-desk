@@ -285,3 +285,41 @@ GSI3SK = ASSET#A001
 - GSIs are updated asynchronously.
 - GSIs consume additional storage and write capacity.
 - Queries must use the appropriate index and key conditions.
+
+## 10. DynamoDB Implementation Notes
+
+### Verified Database Operations
+
+The following operations have been successfully tested using the AWS Management Console:
+
+1. Created the ProductionDesk DynamoDB table.
+2. Inserted a project metadata record.
+3. Retrieved a project using Query.
+4. Inserted a scene record.
+5. Retrieved project metadata and scenes using one partition query.
+6. Inserted a shot record using a scene-specific partition key.
+
+### Sample Test Records
+
+Project:
+- PK: PROJECT#P001
+- SK: METADATA
+- Title: Tomorrow
+
+Scene:
+- PK: PROJECT#P001
+- SK: SCENE#S001
+- Scene Number: 1
+
+Shot:
+- PK: SCENE#S001
+- SK: SHOT#SH001
+- Shot Number: 1
+
+### Lessons Learned
+
+- DynamoDB Query operations use partition keys.
+- Sort keys allow related records to be organized.
+- Single-table design supports multiple entity types.
+- Application logic must enforce relationships and permissions.
+- Query patterns should guide database design.
