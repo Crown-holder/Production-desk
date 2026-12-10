@@ -323,3 +323,50 @@ Shot:
 - Single-table design supports multiple entity types.
 - Application logic must enforce relationships and permissions.
 - Query patterns should guide database design.
+
+## 11. AWS Lambda Integration
+
+### Lambda Function
+
+Function name: ProductionDeskGetProject
+
+Runtime: Node.js 22.x
+
+Region: us-east-2
+
+Execution role:
+ProductionDeskLambdaExecutionRole
+
+### Permissions
+
+Custom IAM policy:
+ProductionDeskLambdaDynamoDBRead
+
+Allowed DynamoDB actions:
+- dynamodb:GetItem
+- dynamodb:Query
+
+### Successful Test
+
+Test event:
+{
+  "projectId": "P001"
+}
+
+Result:
+- Status code: 200
+- Project ID: P001
+- Project title: Tomorrow
+- Project type: Short Film
+- Project status: Development
+
+### Architecture
+
+The Lambda function retrieves project
+metadata from the ProductionDesk DynamoDB
+table using the project's partition and
+sort keys.
+
+The function uses its IAM execution role
+to authenticate with DynamoDB. No AWS
+credentials are stored in application code.
