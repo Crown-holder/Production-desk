@@ -1,5 +1,6 @@
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
+import { getProject } from './services/api';
 import './App.css';
 
 const initialProjects = [
@@ -48,6 +49,49 @@ function App() {
   const [showModal, setShowModal] = useState(false);
   const [projectName, setProjectName] = useState('');
   const [projectType, setProjectType] = useState('Short Film');
+  const [apiStatus, setApiStatus] = useState('Connecting to AWS...');
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadProject() {
+      try {
+        const awsProject = await getProject('P001');
+
+        if (cancelled) return;
+
+        setProjects((currentProjects) =>
+          currentProjects.map((project) =>
+            project.name === 'Tomorrow'
+              ? {
+                  ...project,
+                  name: awsProject.title,
+                  type: awsProject.projectType,
+                  status: awsProject.status,
+                  description: awsProject.description,
+                }
+              : project
+          )
+        );
+
+        setApiStatus('AWS connected');
+
+      } catch (error) {
+        console.error('Unable to load project:', error);
+
+        if (!cancelled) {
+          setApiStatus('API connection failed');
+        }
+      }
+    }
+
+    loadProject();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
 
   function createProject(event) {
     event.preventDefault();
@@ -130,7 +174,7 @@ function App() {
           </div>
           <div className="topbar-right">
             <span className="online-indicator">
-              <i /> All systems operational
+                <i /> {apiStatus}
             </span>
             <button className="notification">♧</button>
             <div className="top-avatar">MK</div>
