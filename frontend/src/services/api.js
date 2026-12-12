@@ -2,6 +2,22 @@
 const API_BASE_URL =
   "https://uq8tforcsa.execute-api.us-east-2.amazonaws.com";
 
+// Retrieve all projects belonging to a user
+export async function getProjects(userId = "U001") {
+  const response = await fetch(
+    `${API_BASE_URL}/projects?userId=${encodeURIComponent(userId)}`
+  );
+
+  if (!response.ok) {
+    throw new Error(`API request failed: ${response.status}`);
+  }
+
+  const data = await response.json();
+
+  return data.projects || [];
+}
+
+// Retrieve an individual project
 export async function getProject(projectId) {
   const response = await fetch(
     `${API_BASE_URL}/projects/${projectId}`
@@ -13,3 +29,28 @@ export async function getProject(projectId) {
 
   return await response.json();
 }
+
+// Create a new project in AWS
+export async function createProject(projectData) {
+  const response = await fetch(
+    `${API_BASE_URL}/projects`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(projectData)
+    }
+  );
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(
+      data.message || `API request failed: ${response.status}`
+    );
+  }
+
+  return data;
+}
+
