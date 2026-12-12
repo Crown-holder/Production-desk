@@ -1,20 +1,21 @@
-
 import { useState, useEffect } from 'react';
 import {
   getProjects,
   getProject,
-  createProject as createProjectApi
+  createProject as createProjectApi,
+  getScenes,
+  createScene as createSceneApi
 } from './services/api';
 import './App.css';
 
 const navigation = [
-  { name: 'Overview', icon: '▦' },
-  { name: 'My Projects', icon: '▤' },
-  { name: 'Scene Breakdown', icon: '▥' },
-  { name: 'Shot Lists', icon: '▧' },
+  { name: 'Overview', icon: '@' },
+  { name: 'My Projects', icon: '>' },
+  { name: 'Scene Breakdown', icon: '=' },
+  { name: 'Shot Lists', icon: '0' },
   { name: 'Production Calendar', icon: '▦' },
   { name: 'Crew & Contacts', icon: '♙' },
-  { name: 'Equipment', icon: '▣' }
+  { name: 'Equipment', icon: '+' }
 ];
 
 const projectColors = ['purple', 'blue', 'orange', 'green'];
@@ -27,6 +28,18 @@ function App() {
   const [isLoadingDetails, setIsLoadingDetails] = useState(false);
   const [detailError, setDetailError] = useState('');
 
+  const [scenes, setScenes] = useState([]);
+  const [isLoadingScenes, setIsLoadingScenes] = useState(false);
+  const [sceneLoadError, setSceneLoadError] = useState('');
+  const [showSceneModal, setShowSceneModal] = useState(false);
+  const [sceneNumber, setSceneNumber] = useState('1');
+  const [sceneHeading, setSceneHeading] = useState('');
+  const [sceneLocation, setSceneLocation] = useState('');
+  const [sceneTimeOfDay, setSceneTimeOfDay] = useState('Day');
+  const [sceneDescription, setSceneDescription] = useState('');
+  const [isCreatingScene, setIsCreatingScene] = useState(false);
+  const [sceneCreateError, setSceneCreateError] = useState('');
+
   const [showModal, setShowModal] = useState(false);
   const [projectName, setProjectName] = useState('');
   const [projectType, setProjectType] = useState('Short Film');
@@ -37,7 +50,7 @@ function App() {
   const [createError, setCreateError] = useState('');
   const [loadError, setLoadError] = useState('');
 
-  // Load saved projects from AWS when the dashboard opens
+  // Load saved projects from AWS when the dashboard opens.
   useEffect(() => {
     async function loadProjects() {
       try {
@@ -72,42 +85,123 @@ function App() {
     loadProjects();
   }, []);
 
-  // Open an individual project and retrieve its details from AWS
-  async function openProject(projectId) {
+  // Load a project's details and its scenes from AWS.
+  async function openProject(projectId, destinationPage = 'Project Overview') {
     try {
       setIsLoadingDetails(true);
       setDetailError('');
+      setSceneLoadError('');
+      setScenes([]);
       setSelectedProject(null);
-      setActivePage('Project Overview');
+      setActivePage(destinationPage);
 
       const project = await getProject(projectId);
 
-      setSelectedProject({
+      const formattedProject = {
         id: project.projectId,
         name: project.title,
         type: project.projectType,
         status: project.status,
         description: project.description || '',
         createdAt: project.createdAt || ''
-      });
+      };
+
+      setSelectedProject(formattedProject);
+      setIsLoadingDetails(false);
+      setIsLoadingScenes(true);
+
+      try {
+        const projectScenes = await getScenes(projectId);
+        setScenes(projectScenes);
+        setProjects((current) =>
+          current.map((item) =>
+            item.id === projectId
+              ? { ...item, scenes: projectScenes.length }
+              : item
+          )
+        );
+      } catch (error) {
+        console.error('Unable to load scenes:', error);
+        setSceneLoadError(
+          error.message || 'Unable to retrieve scenes from AWS.'
+        );
+      } finally {
+        setIsLoadingScenes(false);
+      }
     } catch (error) {
       console.error('Unable to load project details:', error);
       setDetailError(
         error.message || 'Unable to retrieve project details from AWS.'
       );
-    } finally {
       setIsLoadingDetails(false);
     }
   }
 
-  // Return to the main dashboard
+  // Return to the main dashboard.
   function returnToDashboard() {
     setSelectedProject(null);
+    setScenes([]);
     setDetailError('');
+    setSceneLoadError('');
     setActivePage('Overview');
   }
 
-  // Create and save a new project through AWS
+  // Open the scene form with the next available scene number.
+  function openSceneModal() {
+    const nextNumber =
+      scenes.reduce(
+        (highest, scene) => Math.max(highest, Number(scene.sceneNumber) || 0),
+        0
+      ) + 1;
+
+    setSceneNumber(String(nextNumber));
+    setSceneHeading('');
+    setSceneLocation('');
+    setSceneTimeOfDay('Day');
+    setSceneDescription('');
+    setSceneCreateError('');
+    setShowSceneModal(true);
+  }
+
+  // Create and save a scene through API Gateway and AWS Lambda.
+  async function createScene(event) {
+    event.preventDefault();
+
+    if (!selectedProject || isCreatingScene) return;
+
+    try {
+      setIsCreatingScene(true);
+      setSceneCreateError('');
+
+      await createSceneApi(selectedProject.id, {
+        sceneNumber: Number(sceneNumber),
+        heading: sceneHeading.trim(),
+        location: sceneLocation.trim(),
+        timeOfDay: sceneTimeOfDay,
+        description: sceneDescription.trim()
+      });
+
+      const updatedScenes = await getScenes(selectedProject.id);
+      setScenes(updatedScenes);
+      setProjects((current) =>
+        current.map((project) =>
+          project.id === selectedProject.id
+            ? { ...project, scenes: updatedScenes.length }
+            : project
+        )
+      );
+
+      setShowSceneModal(false);
+      setApiStatus('AWS connected');
+    } catch (error) {
+      console.error('Unable to create scene:', error);
+      setSceneCreateError(error.message || 'Unable to create scene.');
+    } finally {
+      setIsCreatingScene(false);
+    }
+  }
+
+  // Create and save a new project through AWS.
   async function createProject(event) {
     event.preventDefault();
 
@@ -164,6 +258,138 @@ function App() {
     });
   }
 
+  // Shared scene list used in the project overview and Scene Breakdown page.
+  function renderSceneBreakdown() {
+    return (
+      <section
+        className="panel"
+        style={{ padding: '28px', marginTop: '24px' }}
+      >
+        <div className="panel-heading">
+          <div>
+            <h2>Scene Breakdown</h2>
+            <p>
+              {scenes.length} {scenes.length === 1 ? 'scene' : 'scenes'} in this
+              production
+            </p>
+          </div>
+          <button
+            className="primary-button"
+            onClick={openSceneModal}
+            disabled={isLoadingScenes}
+          >
+            <span>＋</span> Add Scene
+          </button>
+        </div>
+
+        {isLoadingScenes ? (
+          <p style={{ marginTop: '24px' }}>Loading scenes from AWS...</p>
+        ) : sceneLoadError ? (
+          <div style={{ marginTop: '24px' }}>
+            <p style={{ color: '#ff7777' }}>{sceneLoadError}</p>
+            <button
+              className="text-button"
+              onClick={async () => {
+                try {
+                  setIsLoadingScenes(true);
+                  setSceneLoadError('');
+                  const updatedScenes = await getScenes(selectedProject.id);
+                  setScenes(updatedScenes);
+                  setProjects((current) =>
+                    current.map((project) =>
+                      project.id === selectedProject.id
+                        ? { ...project, scenes: updatedScenes.length }
+                        : project
+                    )
+                  );
+                } catch (error) {
+                  setSceneLoadError(
+                    error.message || 'Unable to retrieve scenes from AWS.'
+                  );
+                } finally {
+                  setIsLoadingScenes(false);
+                }
+              }}
+            >
+              Try again →
+            </button>
+          </div>
+        ) : scenes.length === 0 ? (
+          <div
+            style={{
+              marginTop: '24px',
+              padding: '28px',
+              textAlign: 'center',
+              border: '1px dashed rgba(255,255,255,0.16)',
+              borderRadius: '12px'
+            }}
+          >
+            <h3>No scenes yet</h3>
+            <p style={{ lineHeight: '1.6' }}>
+              Start breaking down your screenplay by adding the first scene.
+            </p>
+            <button
+              className="primary-button"
+              onClick={openSceneModal}
+              style={{ marginTop: '12px' }}
+            >
+              ＋ Add First Scene
+            </button>
+          </div>
+        ) : (
+          <div style={{ display: 'grid', gap: '12px', marginTop: '24px' }}>
+            {scenes.map((scene) => (
+              <article
+                key={scene.sceneId}
+                style={{
+                  padding: '18px 20px',
+                  borderRadius: '12px',
+                  background: 'rgba(255,255,255,0.035)',
+                  border: '1px solid rgba(255,255,255,0.08)'
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'flex-start',
+                    gap: '16px',
+                    flexWrap: 'wrap'
+                  }}
+                >
+                  <div>
+                    <div className="eyebrow">
+                      SCENE {String(scene.sceneNumber).padStart(2, '0')}
+                    </div>
+                    <h3 style={{ margin: '8px 0' }}>{scene.heading}</h3>
+                    <p style={{ margin: 0, opacity: 0.75 }}>
+                      {scene.location} · {scene.timeOfDay}
+                    </p>
+                  </div>
+                  <span
+                    style={{
+                      padding: '6px 10px',
+                      borderRadius: '20px',
+                      background: 'rgba(255,255,255,0.08)',
+                      fontSize: '12px'
+                    }}
+                  >
+                    {scene.status}
+                  </span>
+                </div>
+                {scene.description && (
+                  <p style={{ margin: '14px 0 0', lineHeight: '1.6' }}>
+                    {scene.description}
+                  </p>
+                )}
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+    );
+  }
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -195,7 +421,9 @@ function App() {
               }`}
               onClick={() => {
                 setSelectedProject(null);
+                setScenes([]);
                 setDetailError('');
+                setSceneLoadError('');
                 setActivePage(item.name);
               }}
             >
@@ -244,8 +472,7 @@ function App() {
         </header>
 
         <div className="page-content">
-
-          {/* INDIVIDUAL PROJECT WORKSPACE */}
+          {/* INDIVIDUAL PROJECT OVERVIEW */}
           {activePage === 'Project Overview' ? (
             <section>
               {isLoadingDetails ? (
@@ -312,7 +539,7 @@ function App() {
                         <span>SCENES</span>
                         <span className="stat-icon orange">▥</span>
                       </div>
-                      <strong>0</strong>
+                      <strong>{scenes.length}</strong>
                       <small>Scenes added so far</small>
                     </div>
 
@@ -327,6 +554,8 @@ function App() {
                       <small>Project creation date</small>
                     </div>
                   </section>
+
+                  {renderSceneBreakdown()}
 
                   <section
                     className="panel"
@@ -358,27 +587,86 @@ function App() {
                       </code>
                     </div>
                   </section>
-
-                  <section className="panel" style={{ padding: '28px', marginTop: '24px' }}>
-                    <div className="panel-heading">
-                      <div>
-                        <h2>Production Sections</h2>
-                        <p>Tools for organizing this production</p>
-                      </div>
-                    </div>
-
-                    <p style={{ marginTop: '20px', lineHeight: '1.7' }}>
-                      This is where we'll build the scene breakdown, shot
-                      lists, production schedule, crew, and equipment
-                      management for this individual project.
-                    </p>
-                  </section>
                 </>
               ) : null}
             </section>
-          ) : (
+          ) : activePage === 'Scene Breakdown' ? (
+            <section>
+              {selectedProject ? (
+                <>
+                  <button
+                    className="text-button"
+                    onClick={() => setSelectedProject(null)}
+                    style={{ marginBottom: '24px' }}
+                  >
+                    ← All Projects
+                  </button>
+                  <section className="welcome-row">
+                    <div>
+                      <div className="eyebrow">SCENE BREAKDOWN</div>
+                      <h1>{selectedProject.name}</h1>
+                      <p>
+                        {selectedProject.type} · Organize the scenes in this
+                        production.
+                      </p>
+                    </div>
+                  </section>
+                  {renderSceneBreakdown()}
+                </>
+              ) : (
+                <>
+                  <section className="welcome-row">
+                    <div>
+                      <div className="eyebrow">PRODUCTION WORKSPACE</div>
+                      <h1>Scene Breakdown</h1>
+                      <p>Select a project to view and organize its scenes.</p>
+                    </div>
+                  </section>
 
-            /* MAIN DASHBOARD */
+                  <section className="panel" style={{ padding: '28px' }}>
+                    <div className="panel-heading">
+                      <div>
+                        <h2>Your Productions</h2>
+                        <p>Choose the production you want to work on.</p>
+                      </div>
+                    </div>
+
+                    <div className="project-list" style={{ marginTop: '20px' }}>
+                      {isLoading ? (
+                        <p>Loading projects from AWS...</p>
+                      ) : loadError ? (
+                        <p>{loadError}</p>
+                      ) : projects.length === 0 ? (
+                        <p>No projects found. Create a project first.</p>
+                      ) : (
+                        projects.map((project) => (
+                          <div className="project-row" key={project.id}>
+                            <div className={`project-art ${project.color}`}>
+                              {project.name.charAt(0).toUpperCase()}
+                            </div>
+                            <div className="project-details">
+                              <strong>{project.name}</strong>
+                              <small>{project.type}</small>
+                            </div>
+                            <button
+                              className="more-button"
+                              aria-label={`Open scenes for ${project.name}`}
+                              onClick={() =>
+                                openProject(project.id, 'Scene Breakdown')
+                              }
+                            >
+                              →
+                            </button>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </section>
+                </>
+              )}
+            </section>
+          ) : (
+            /* MAIN DASHBOARD AND OTHER WORKSPACE PAGES */
             <>
               <section className="welcome-row">
                 <div>
@@ -429,7 +717,7 @@ function App() {
                       0
                     )}
                   </strong>
-                  <small>Across all projects</small>
+                  <small>Across all projects currently loaded</small>
                 </div>
 
                 <div className="stat-card">
@@ -594,6 +882,7 @@ function App() {
         </div>
       </main>
 
+      {/* CREATE PROJECT MODAL */}
       {showModal && (
         <div
           className="modal-backdrop"
@@ -647,9 +936,7 @@ function App() {
               </select>
 
               {createError && (
-                <p style={{ color: '#ff7777' }}>
-                  {createError}
-                </p>
+                <p style={{ color: '#ff7777' }}>{createError}</p>
               )}
 
               <div className="modal-actions">
@@ -674,10 +961,133 @@ function App() {
           </div>
         </div>
       )}
+
+      {/* CREATE SCENE MODAL */}
+      {showSceneModal && (
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            if (!isCreatingScene) setShowSceneModal(false);
+          }}
+        >
+          <div
+            className="modal"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="modal-heading">
+              <div>
+                <h2>Add a scene</h2>
+                <p>
+                  Add a scene to {selectedProject?.name || 'this production'}.
+                </p>
+              </div>
+
+              <button
+                disabled={isCreatingScene}
+                onClick={() => setShowSceneModal(false)}
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={createScene}>
+              <label htmlFor="scene-number">SCENE NUMBER</label>
+              <input
+                id="scene-number"
+                type="number"
+                min="1"
+                step="1"
+                value={sceneNumber}
+                onChange={(event) => setSceneNumber(event.target.value)}
+                required
+                disabled={isCreatingScene}
+              />
+
+              <label htmlFor="scene-heading">SCENE HEADING</label>
+              <input
+                id="scene-heading"
+                placeholder="e.g. INT. APARTMENT - NIGHT"
+                value={sceneHeading}
+                onChange={(event) => setSceneHeading(event.target.value)}
+                required
+                disabled={isCreatingScene}
+              />
+
+              <label htmlFor="scene-location">LOCATION</label>
+              <input
+                id="scene-location"
+                placeholder="e.g. Apartment"
+                value={sceneLocation}
+                onChange={(event) => setSceneLocation(event.target.value)}
+                required
+                disabled={isCreatingScene}
+              />
+
+              <label htmlFor="scene-time">TIME OF DAY</label>
+              <select
+                id="scene-time"
+                value={sceneTimeOfDay}
+                onChange={(event) => setSceneTimeOfDay(event.target.value)}
+                disabled={isCreatingScene}
+              >
+                <option>Day</option>
+                <option>Morning</option>
+                <option>Afternoon</option>
+                <option>Evening</option>
+                <option>Night</option>
+                <option>Dawn</option>
+                <option>Dusk</option>
+              </select>
+
+              <label htmlFor="scene-description">DESCRIPTION</label>
+              <textarea
+                id="scene-description"
+                rows="3"
+                placeholder="Briefly describe what happens in this scene."
+                value={sceneDescription}
+                onChange={(event) => setSceneDescription(event.target.value)}
+                disabled={isCreatingScene}
+                style={{
+                  width: '100%',
+                  resize: 'vertical',
+                  boxSizing: 'border-box'
+                }}
+              />
+
+              {sceneCreateError && (
+                <p style={{ color: '#ff7777' }}>{sceneCreateError}</p>
+              )}
+
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="cancel-button"
+                  onClick={() => setShowSceneModal(false)}
+                  disabled={isCreatingScene}
+                >
+                  Cancel
+                </button>
+
+                <button
+                  type="submit"
+                  className="primary-button"
+                  disabled={
+                    isCreatingScene ||
+                    !sceneNumber ||
+                    Number(sceneNumber) < 1 ||
+                    !sceneHeading.trim() ||
+                    !sceneLocation.trim()
+                  }
+                >
+                  {isCreatingScene ? 'Saving to AWS...' : 'Save Scene'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
 export default App;
-
-

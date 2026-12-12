@@ -1,4 +1,3 @@
-
 const API_BASE_URL =
   "https://uq8tforcsa.execute-api.us-east-2.amazonaws.com";
 
@@ -20,7 +19,7 @@ export async function getProjects(userId = "U001") {
 // Retrieve an individual project
 export async function getProject(projectId) {
   const response = await fetch(
-    `${API_BASE_URL}/projects/${projectId}`
+    `${API_BASE_URL}/projects/${encodeURIComponent(projectId)}`
   );
 
   if (!response.ok) {
@@ -54,3 +53,43 @@ export async function createProject(projectData) {
   return data;
 }
 
+// Retrieve all scenes belonging to a project
+export async function getScenes(projectId) {
+  const response = await fetch(
+    `${API_BASE_URL}/projects/${encodeURIComponent(projectId)}/scenes`
+  );
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(
+      data.message || `API request failed: ${response.status}`
+    );
+  }
+
+  return data.scenes || [];
+}
+
+// Create a new scene within a project
+export async function createScene(projectId, sceneData) {
+  const response = await fetch(
+    `${API_BASE_URL}/projects/${encodeURIComponent(projectId)}/scenes`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(sceneData)
+    }
+  );
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(
+      data.message || `API request failed: ${response.status}`
+    );
+  }
+
+  return data;
+}
