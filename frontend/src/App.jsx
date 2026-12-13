@@ -4,7 +4,9 @@ import {
   getProject,
   createProject as createProjectApi,
   getScenes,
-  createScene as createSceneApi
+  createScene as createSceneApi,
+  updateScene as updateSceneApi,
+  deleteScene as deleteSceneApi
 } from './services/api';
 import './App.css';
 
@@ -39,6 +41,21 @@ function App() {
   const [sceneDescription, setSceneDescription] = useState('');
   const [isCreatingScene, setIsCreatingScene] = useState(false);
   const [sceneCreateError, setSceneCreateError] = useState('');
+
+  const [showEditSceneModal, setShowEditSceneModal] = useState(false);
+  const [editingScene, setEditingScene] = useState(null);
+  const [editSceneHeading, setEditSceneHeading] = useState('');
+  const [editSceneLocation, setEditSceneLocation] = useState('');
+  const [editSceneTimeOfDay, setEditSceneTimeOfDay] = useState('Day');
+  const [editSceneDescription, setEditSceneDescription] = useState('');
+  const [editSceneStatus, setEditSceneStatus] = useState('Planned');
+  const [isUpdatingScene, setIsUpdatingScene] = useState(false);
+  const [editSceneError, setEditSceneError] = useState('');
+
+  const [showDeleteSceneModal, setShowDeleteSceneModal] = useState(false);
+  const [sceneToDelete, setSceneToDelete] = useState(null);
+  const [isDeletingScene, setIsDeletingScene] = useState(false);
+  const [deleteSceneError, setDeleteSceneError] = useState('');
 
   const [showModal, setShowModal] = useState(false);
   const [projectName, setProjectName] = useState('');
@@ -161,6 +178,92 @@ function App() {
     setSceneDescription('');
     setSceneCreateError('');
     setShowSceneModal(true);
+  }
+
+  // Open the edit form with the selected scene's current information.
+  function openEditSceneModal(scene) {
+    setEditingScene(scene);
+    setEditSceneHeading(scene.heading || '');
+    setEditSceneLocation(scene.location || '');
+    setEditSceneTimeOfDay(scene.timeOfDay || 'Day');
+    setEditSceneDescription(scene.description || '');
+    setEditSceneStatus(scene.status || 'Planned');
+    setEditSceneError('');
+    setShowEditSceneModal(true);
+  }
+
+  // Save scene changes through API Gateway and AWS Lambda.
+  async function saveSceneChanges(event) {
+    event.preventDefault();
+    if (!selectedProject || !editingScene || isUpdatingScene) return;
+
+    try {
+      setIsUpdatingScene(true);
+      setEditSceneError('');
+      await updateSceneApi(selectedProject.id, editingScene.sceneId, {
+        heading: editSceneHeading.trim(),
+        location: editSceneLocation.trim(),
+        timeOfDay: editSceneTimeOfDay,
+        description: editSceneDescription.trim(),
+        status: editSceneStatus
+      });
+
+      const updatedScenes = await getScenes(selectedProject.id);
+      setScenes(updatedScenes);
+      setProjects((current) =>
+        current.map((project) =>
+          project.id === selectedProject.id
+            ? { ...project, scenes: updatedScenes.length }
+            : project
+        )
+      );
+      setShowEditSceneModal(false);
+      setEditingScene(null);
+      setApiStatus('AWS connected');
+    } catch (error) {
+      console.error('Unable to update scene:', error);
+      setEditSceneError(error.message || 'Unable to update scene.');
+    } finally {
+      setIsUpdatingScene(false);
+    }
+  }
+
+  // Open the delete confirmation dialog for a selected scene.
+  function openDeleteSceneModal(scene) {
+    setSceneToDelete(scene);
+    setDeleteSceneError('');
+    setShowDeleteSceneModal(true);
+  }
+
+  // Delete the selected scene through API Gateway and AWS Lambda.
+  async function confirmDeleteScene() {
+    if (!selectedProject || !sceneToDelete || isDeletingScene) return;
+
+    try {
+      setIsDeletingScene(true);
+      setDeleteSceneError('');
+
+      await deleteSceneApi(selectedProject.id, sceneToDelete.sceneId);
+
+      const updatedScenes = await getScenes(selectedProject.id);
+      setScenes(updatedScenes);
+      setProjects((current) =>
+        current.map((project) =>
+          project.id === selectedProject.id
+            ? { ...project, scenes: updatedScenes.length }
+            : project
+        )
+      );
+
+      setShowDeleteSceneModal(false);
+      setSceneToDelete(null);
+      setApiStatus('AWS connected');
+    } catch (error) {
+      console.error('Unable to delete scene:', error);
+      setDeleteSceneError(error.message || 'Unable to delete scene.');
+    } finally {
+      setIsDeletingScene(false);
+    }
   }
 
   // Create and save a scene through API Gateway and AWS Lambda.
@@ -366,16 +469,33 @@ function App() {
                       {scene.location} · {scene.timeOfDay}
                     </p>
                   </div>
-                  <span
-                    style={{
-                      padding: '6px 10px',
-                      borderRadius: '20px',
-                      background: 'rgba(255,255,255,0.08)',
-                      fontSize: '12px'
-                    }}
-                  >
-                    {scene.status}
-                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+                    <span
+                      style={{
+                        padding: '6px 10px',
+                        borderRadius: '20px',
+                        background: 'rgba(255,255,255,0.08)',
+                        fontSize: '12px'
+                      }}
+                    >
+                      {scene.status}
+                    </span>
+                    <button
+                      className="text-button"
+                      onClick={() => openEditSceneModal(scene)}
+                      disabled={isUpdatingScene || isDeletingScene}
+                    >
+                      Edit
+                    </button>
+                    <button
+                      className="text-button"
+                      onClick={() => openDeleteSceneModal(scene)}
+                      disabled={isUpdatingScene || isDeletingScene}
+                      style={{ color: '#ff7777' }}
+                    >
+                      Delete
+                    </button>
+                  </div>
                 </div>
                 {scene.description && (
                   <p style={{ margin: '14px 0 0', lineHeight: '1.6' }}>
@@ -1086,6 +1206,185 @@ function App() {
           </div>
         </div>
       )}
+      {/* DELETE SCENE CONFIRMATION MODAL */}
+      {showDeleteSceneModal && sceneToDelete && (
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            if (!isDeletingScene) {
+              setShowDeleteSceneModal(false);
+              setSceneToDelete(null);
+              setDeleteSceneError('');
+            }
+          }}
+        >
+          <div className="modal" onClick={(event) => event.stopPropagation()}>
+            <div className="modal-heading">
+              <div>
+                <h2>Delete scene?</h2>
+                <p>
+                  This will permanently delete scene {sceneToDelete.sceneNumber}:
+                  {' '}
+                  {sceneToDelete.heading}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={isDeletingScene}
+                onClick={() => {
+                  setShowDeleteSceneModal(false);
+                  setSceneToDelete(null);
+                  setDeleteSceneError('');
+                }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <p style={{ lineHeight: '1.6' }}>
+              This action cannot be undone. Are you sure you want to delete this scene?
+            </p>
+
+            {deleteSceneError && (
+              <p style={{ color: '#ff7777' }}>{deleteSceneError}</p>
+            )}
+
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="cancel-button"
+                onClick={() => {
+                  setShowDeleteSceneModal(false);
+                  setSceneToDelete(null);
+                  setDeleteSceneError('');
+                }}
+                disabled={isDeletingScene}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="primary-button"
+                onClick={confirmDeleteScene}
+                disabled={isDeletingScene}
+                style={{ background: '#a83232' }}
+              >
+                {isDeletingScene ? 'Deleting...' : 'Delete Scene'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* EDIT SCENE MODAL */}
+      {showEditSceneModal && editingScene && (
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            if (!isUpdatingScene) setShowEditSceneModal(false);
+          }}
+        >
+          <div className="modal" onClick={(event) => event.stopPropagation()}>
+            <div className="modal-heading">
+              <div>
+                <h2>Edit scene</h2>
+                <p>Update scene {editingScene.sceneNumber}.</p>
+              </div>
+              <button
+                disabled={isUpdatingScene}
+                onClick={() => setShowEditSceneModal(false)}
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={saveSceneChanges}>
+              <label htmlFor="edit-scene-heading">SCENE HEADING</label>
+              <input
+                id="edit-scene-heading"
+                value={editSceneHeading}
+                onChange={(event) => setEditSceneHeading(event.target.value)}
+                required
+                disabled={isUpdatingScene}
+              />
+
+              <label htmlFor="edit-scene-location">LOCATION</label>
+              <input
+                id="edit-scene-location"
+                value={editSceneLocation}
+                onChange={(event) => setEditSceneLocation(event.target.value)}
+                required
+                disabled={isUpdatingScene}
+              />
+
+              <label htmlFor="edit-scene-time">TIME OF DAY</label>
+              <select
+                id="edit-scene-time"
+                value={editSceneTimeOfDay}
+                onChange={(event) => setEditSceneTimeOfDay(event.target.value)}
+                disabled={isUpdatingScene}
+              >
+                <option>Day</option>
+                <option>Morning</option>
+                <option>Afternoon</option>
+                <option>Evening</option>
+                <option>Night</option>
+                <option>Dawn</option>
+                <option>Dusk</option>
+              </select>
+
+              <label htmlFor="edit-scene-description">DESCRIPTION</label>
+              <textarea
+                id="edit-scene-description"
+                rows="3"
+                value={editSceneDescription}
+                onChange={(event) => setEditSceneDescription(event.target.value)}
+                disabled={isUpdatingScene}
+                style={{ width: '100%', resize: 'vertical', boxSizing: 'border-box' }}
+              />
+
+              <label htmlFor="edit-scene-status">SCENE STATUS</label>
+              <select
+                id="edit-scene-status"
+                value={editSceneStatus}
+                onChange={(event) => setEditSceneStatus(event.target.value)}
+                disabled={isUpdatingScene}
+              >
+                <option>Planned</option>
+                <option>In Progress</option>
+                <option>Completed</option>
+              </select>
+
+              {editSceneError && (
+                <p style={{ color: '#ff7777' }}>{editSceneError}</p>
+              )}
+
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="cancel-button"
+                  onClick={() => setShowEditSceneModal(false)}
+                  disabled={isUpdatingScene}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="primary-button"
+                  disabled={
+                    isUpdatingScene ||
+                    !editSceneHeading.trim() ||
+                    !editSceneLocation.trim()
+                  }
+                >
+                  {isUpdatingScene ? 'Saving changes...' : 'Save Changes'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
     </div>
   );
 }

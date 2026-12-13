@@ -1,3 +1,4 @@
+
 const API_BASE_URL =
   "https://uq8tforcsa.execute-api.us-east-2.amazonaws.com";
 
@@ -80,6 +81,50 @@ export async function createScene(projectId, sceneData) {
         "Content-Type": "application/json"
       },
       body: JSON.stringify(sceneData)
+    }
+  );
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(
+      data.message || `API request failed: ${response.status}`
+    );
+  }
+
+  return data;
+}
+
+// Update an existing scene within a project
+export async function updateScene(projectId, sceneId, sceneData) {
+  const response = await fetch(
+    `${API_BASE_URL}/projects/${encodeURIComponent(projectId)}/scenes/${encodeURIComponent(sceneId)}`,
+    {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(sceneData)
+    }
+  );
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(
+      data.message || `API request failed: ${response.status}`
+    );
+  }
+
+  return data;
+}
+
+// Delete an existing scene within a project
+export async function deleteScene(projectId, sceneId) {
+  const response = await fetch(
+    `${API_BASE_URL}/projects/${encodeURIComponent(projectId)}/scenes/${encodeURIComponent(sceneId)}`,
+    {
+      method: "DELETE"
     }
   );
 
