@@ -138,3 +138,27 @@ export async function deleteScene(projectId, sceneId) {
 
   return data;
 }
+
+// Change the position of a scene within a project
+export async function reorderScene(projectId, sceneId, sceneNumber) {
+  const response = await fetch(
+    `${API_BASE_URL}/projects/${encodeURIComponent(projectId)}/scenes/${encodeURIComponent(sceneId)}/reorder`,
+    {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ sceneNumber })
+    }
+  );
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(
+      data.message || `API request failed: ${response.status}`
+    );
+  }
+
+  return data;
+}

@@ -6,7 +6,8 @@ import {
   getScenes,
   createScene as createSceneApi,
   updateScene as updateSceneApi,
-  deleteScene as deleteSceneApi
+  deleteScene as deleteSceneApi,
+  reorderScene as reorderSceneApi
 } from './services/api';
 import './App.css';
 
@@ -56,6 +57,10 @@ function App() {
   const [sceneToDelete, setSceneToDelete] = useState(null);
   const [isDeletingScene, setIsDeletingScene] = useState(false);
   const [deleteSceneError, setDeleteSceneError] = useState('');
+
+  const [sceneNumberDrafts, setSceneNumberDrafts] = useState({});
+  const [isReorderingScene, setIsReorderingScene] = useState(false);
+  const [reorderSceneError, setReorderSceneError] = useState('');
 
   const [showModal, setShowModal] = useState(false);
   const [projectName, setProjectName] = useState('');
@@ -109,6 +114,8 @@ function App() {
       setDetailError('');
       setSceneLoadError('');
       setScenes([]);
+      setSceneNumberDrafts({});
+      setReorderSceneError('');
       setSelectedProject(null);
       setActivePage(destinationPage);
 
@@ -158,6 +165,8 @@ function App() {
   function returnToDashboard() {
     setSelectedProject(null);
     setScenes([]);
+    setSceneNumberDrafts({});
+    setReorderSceneError('');
     setDetailError('');
     setSceneLoadError('');
     setActivePage('Overview');
@@ -210,6 +219,8 @@ function App() {
 
       const updatedScenes = await getScenes(selectedProject.id);
       setScenes(updatedScenes);
+      setSceneNumberDrafts({});
+      setReorderSceneError('');
       setProjects((current) =>
         current.map((project) =>
           project.id === selectedProject.id
@@ -247,6 +258,8 @@ function App() {
 
       const updatedScenes = await getScenes(selectedProject.id);
       setScenes(updatedScenes);
+      setSceneNumberDrafts({});
+      setReorderSceneError('');
       setProjects((current) =>
         current.map((project) =>
           project.id === selectedProject.id
@@ -263,6 +276,71 @@ function App() {
       setDeleteSceneError(error.message || 'Unable to delete scene.');
     } finally {
       setIsDeletingScene(false);
+    }
+  }
+
+  // Remove an unsaved scene-number edit from the input state.
+  function resetSceneNumberDraft(sceneId) {
+    setSceneNumberDrafts((current) => {
+      const updated = { ...current };
+      delete updated[sceneId];
+      return updated;
+    });
+  }
+
+  // Save a new scene position when the user presses Enter.
+  async function saveSceneNumber(scene) {
+    if (!selectedProject || isReorderingScene) return;
+
+    const requestedNumber = Number(
+      sceneNumberDrafts[scene.sceneId] ?? scene.sceneNumber
+    );
+
+    if (
+      !Number.isInteger(requestedNumber) ||
+      requestedNumber < 1 ||
+      requestedNumber > scenes.length
+    ) {
+      setReorderSceneError(
+        `Enter a whole number between 1 and ${scenes.length}.`
+      );
+      return;
+    }
+
+    if (requestedNumber === Number(scene.sceneNumber)) {
+      resetSceneNumberDraft(scene.sceneId);
+      setReorderSceneError('');
+      return;
+    }
+
+    try {
+      setIsReorderingScene(true);
+      setReorderSceneError('');
+
+      await reorderSceneApi(
+        selectedProject.id,
+        scene.sceneId,
+        requestedNumber
+      );
+
+      const updatedScenes = await getScenes(selectedProject.id);
+      setScenes(updatedScenes);
+      setSceneNumberDrafts({});
+      setProjects((current) =>
+        current.map((project) =>
+          project.id === selectedProject.id
+            ? { ...project, scenes: updatedScenes.length }
+            : project
+        )
+      );
+      setApiStatus('AWS connected');
+    } catch (error) {
+      console.error('Unable to reorder scene:', error);
+      setReorderSceneError(
+        error.message || 'Unable to update the scene order. Please try again.'
+      );
+    } finally {
+      setIsReorderingScene(false);
     }
   }
 
@@ -286,6 +364,8 @@ function App() {
 
       const updatedScenes = await getScenes(selectedProject.id);
       setScenes(updatedScenes);
+      setSceneNumberDrafts({});
+      setReorderSceneError('');
       setProjects((current) =>
         current.map((project) =>
           project.id === selectedProject.id
@@ -373,7 +453,7 @@ function App() {
             <h2>Scene Breakdown</h2>
             <p>
               {scenes.length} {scenes.length === 1 ? 'scene' : 'scenes'} in this
-              production
+              production. Change a scene number and press Enter to reposition it.
             </p>
           </div>
           <button
@@ -384,6 +464,12 @@ function App() {
             <span>＋</span> Add Scene
           </button>
         </div>
+
+        {reorderSceneError && (
+          <p role="alert" style={{ color: '#ff7777', marginTop: '16px' }}>
+            {reorderSceneError}
+          </p>
+        )}
 
         {isLoadingScenes ? (
           <p style={{ marginTop: '24px' }}>Loading scenes from AWS...</p>
@@ -398,6 +484,8 @@ function App() {
                   setSceneLoadError('');
                   const updatedScenes = await getScenes(selectedProject.id);
                   setScenes(updatedScenes);
+                  setSceneNumberDrafts({});
+                  setReorderSceneError('');
                   setProjects((current) =>
                     current.map((project) =>
                       project.id === selectedProject.id
@@ -461,8 +549,59 @@ function App() {
                   }}
                 >
                   <div>
-                    <div className="eyebrow">
-                      SCENE {String(scene.sceneNumber).padStart(2, '0')}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <label
+                        htmlFor={`scene-number-${scene.sceneId}`}
+                        className="eyebrow"
+                        style={{ margin: 0 }}
+                      >
+                        SCENE
+                      </label>
+                      <input
+                        id={`scene-number-${scene.sceneId}`}
+                        type="number"
+                        min="1"
+                        max={scenes.length}
+                        step="1"
+                        value={sceneNumberDrafts[scene.sceneId] ?? String(scene.sceneNumber)}
+                        aria-label={`Scene number for ${scene.heading}`}
+                        title="Change the number and press Enter to reorder"
+                        onChange={(event) => {
+                          setSceneNumberDrafts((current) => ({
+                            ...current,
+                            [scene.sceneId]: event.target.value
+                          }));
+                          if (reorderSceneError) setReorderSceneError('');
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') {
+                            event.preventDefault();
+                            saveSceneNumber(scene);
+                          } else if (event.key === 'Escape') {
+                            resetSceneNumberDraft(scene.sceneId);
+                            setReorderSceneError('');
+                          }
+                        }}
+                        onFocus={(event) => event.target.select()}
+                        disabled={
+                          isReorderingScene ||
+                          isUpdatingScene ||
+                          isDeletingScene
+                        }
+                        style={{
+                          width: '68px',
+                          padding: '5px 7px',
+                          border: '1px solid rgba(255,255,255,0.18)',
+                          borderRadius: '6px',
+                          background: 'rgba(255,255,255,0.06)',
+                          color: 'inherit',
+                          fontSize: '13px',
+                          fontWeight: 600
+                        }}
+                      />
+                      {isReorderingScene && (
+                        <span style={{ fontSize: '11px', opacity: 0.7 }}>Saving...</span>
+                      )}
                     </div>
                     <h3 style={{ margin: '8px 0' }}>{scene.heading}</h3>
                     <p style={{ margin: 0, opacity: 0.75 }}>
@@ -483,14 +622,14 @@ function App() {
                     <button
                       className="text-button"
                       onClick={() => openEditSceneModal(scene)}
-                      disabled={isUpdatingScene || isDeletingScene}
+                      disabled={isUpdatingScene || isDeletingScene || isReorderingScene}
                     >
                       Edit
                     </button>
                     <button
                       className="text-button"
                       onClick={() => openDeleteSceneModal(scene)}
-                      disabled={isUpdatingScene || isDeletingScene}
+                      disabled={isUpdatingScene || isDeletingScene || isReorderingScene}
                       style={{ color: '#ff7777' }}
                     >
                       Delete
