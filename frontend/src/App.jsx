@@ -7,15 +7,22 @@ import {
   createScene as createSceneApi,
   updateScene as updateSceneApi,
   deleteScene as deleteSceneApi,
-  reorderScene as reorderSceneApi
+  reorderScene as reorderSceneApi,
+  getShots,
+  createShot as createShotApi,
+  updateShot as updateShotApi,
+  deleteShot as deleteShotApi,
+  reorderShot as reorderShotApi
 } from './services/api';
 import './App.css';
 
 const navigation = [
   { name: 'Overview', icon: '@' },
   { name: 'My Projects', icon: '>' },
-  { name: 'Scene Breakdown', icon: '=' },
-  { name: 'Shot Lists', icon: '0' },
+  { name: 'Scene Breakdown', icon: '-' },
+  { name: 'Shot Lists', icon: '=' },
+  { name: 'Storyboards', icon: '▧' },
+  { name: 'Mood Boards', icon: '▦' },
   { name: 'Production Calendar', icon: '▦' },
   { name: 'Crew & Contacts', icon: '♙' },
   { name: 'Equipment', icon: '+' }
@@ -62,6 +69,27 @@ function App() {
   const [isReorderingScene, setIsReorderingScene] = useState(false);
   const [reorderSceneError, setReorderSceneError] = useState('');
 
+  const [selectedShotSceneId, setSelectedShotSceneId] = useState('');
+  const [shots, setShots] = useState([]);
+  const [isLoadingShots, setIsLoadingShots] = useState(false);
+  const [shotLoadError, setShotLoadError] = useState('');
+  const [showShotModal, setShowShotModal] = useState(false);
+  const [editingShot, setEditingShot] = useState(null);
+  const [shotDescription, setShotDescription] = useState('');
+  const [shotSize, setShotSize] = useState('Medium');
+  const [shotCameraAngle, setShotCameraAngle] = useState('Eye Level');
+  const [shotCameraMovement, setShotCameraMovement] = useState('Static');
+  const [shotLens, setShotLens] = useState('');
+  const [shotNotes, setShotNotes] = useState('');
+  const [shotStatus, setShotStatus] = useState('Planned');
+  const [isCreatingShot, setIsCreatingShot] = useState(false);
+  const [shotCreateError, setShotCreateError] = useState('');
+  const [shotNumberDrafts, setShotNumberDrafts] = useState({});
+  const [shotToDelete, setShotToDelete] = useState(null);
+  const [isMutatingShots, setIsMutatingShots] = useState(false);
+  const [shotMutationError, setShotMutationError] = useState('');
+  const shotBusy = isCreatingShot || isMutatingShots;
+
   const [showModal, setShowModal] = useState(false);
   const [projectName, setProjectName] = useState('');
   const [projectType, setProjectType] = useState('Short Film');
@@ -107,6 +135,56 @@ function App() {
     loadProjects();
   }, []);
 
+  // Load shots whenever the selected project or scene changes in Shot Lists.
+  useEffect(() => {
+    let isCurrentRequest = true;
+    setShotNumberDrafts({});
+    setShotMutationError('');
+    setShotToDelete(null);
+
+    async function loadShots() {
+      if (
+        activePage !== 'Shot Lists' ||
+        !selectedProject?.id ||
+        !selectedShotSceneId
+      ) {
+        setShots([]);
+        setIsLoadingShots(false);
+        setShotLoadError('');
+        return;
+      }
+
+      try {
+        setIsLoadingShots(true);
+        setShots([]);
+        setShotLoadError('');
+        const sceneShots = await getShots(
+          selectedProject.id,
+          selectedShotSceneId
+        );
+
+        if (isCurrentRequest) {
+          setShots(sceneShots);
+          setApiStatus('AWS connected');
+        }
+      } catch (error) {
+        console.error('Unable to load shots:', error);
+        if (isCurrentRequest) {
+          setShots([]);
+          setShotLoadError(error.message || 'Unable to retrieve shots from AWS.');
+        }
+      } finally {
+        if (isCurrentRequest) setIsLoadingShots(false);
+      }
+    }
+
+    loadShots();
+
+    return () => {
+      isCurrentRequest = false;
+    };
+  }, [activePage, selectedProject?.id, selectedShotSceneId]);
+
   // Load a project's details and its scenes from AWS.
   async function openProject(projectId, destinationPage = 'Project Overview') {
     try {
@@ -116,6 +194,9 @@ function App() {
       setScenes([]);
       setSceneNumberDrafts({});
       setReorderSceneError('');
+      setSelectedShotSceneId('');
+      setShots([]);
+      setShotLoadError('');
       setSelectedProject(null);
       setActivePage(destinationPage);
 
@@ -137,6 +218,9 @@ function App() {
       try {
         const projectScenes = await getScenes(projectId);
         setScenes(projectScenes);
+        if (destinationPage === 'Shot Lists') {
+          setSelectedShotSceneId(projectScenes[0]?.sceneId || '');
+        }
         setProjects((current) =>
           current.map((item) =>
             item.id === projectId
@@ -167,6 +251,9 @@ function App() {
     setScenes([]);
     setSceneNumberDrafts({});
     setReorderSceneError('');
+    setSelectedShotSceneId('');
+    setShots([]);
+    setShotLoadError('');
     setDetailError('');
     setSceneLoadError('');
     setActivePage('Overview');
@@ -382,6 +469,130 @@ function App() {
     } finally {
       setIsCreatingScene(false);
     }
+  }
+
+  // Open the form for a new shot in the selected scene.
+  function openShotModal() {
+    setEditingShot(null);
+    setShotDescription('');
+    setShotSize('Medium');
+    setShotCameraAngle('Eye Level');
+    setShotCameraMovement('Static');
+    setShotLens('');
+    setShotNotes('');
+    setShotStatus('Planned');
+    setShotCreateError('');
+    setShowShotModal(true);
+  }
+
+  function openEditShotModal(shot) {
+    setEditingShot(shot);
+    setShotDescription(shot.description || '');
+    setShotSize(shot.shotSize || 'Medium');
+    setShotCameraAngle(shot.cameraAngle || 'Eye Level');
+    setShotCameraMovement(shot.cameraMovement || 'Static');
+    setShotLens(shot.lens || '');
+    setShotNotes(shot.notes || '');
+    setShotStatus(shot.status || 'Planned');
+    setShotCreateError('');
+    setShowShotModal(true);
+  }
+
+  // Create or update a shot through API Gateway and AWS Lambda.
+  async function createShot(event) {
+    event.preventDefault();
+
+    if (
+      !selectedProject ||
+      !selectedShotSceneId ||
+      !shotDescription.trim() ||
+      isCreatingShot
+    ) return;
+
+    try {
+      setIsCreatingShot(true);
+      setShotCreateError('');
+
+      const shotData = {
+        description: shotDescription.trim(),
+        shotSize,
+        cameraAngle: shotCameraAngle,
+        cameraMovement: shotCameraMovement,
+        lens: shotLens.trim(),
+        notes: shotNotes.trim(),
+        status: shotStatus
+      };
+
+      if (editingShot) {
+        await updateShotApi(selectedProject.id, selectedShotSceneId, editingShot.shotId, shotData);
+      } else {
+        await createShotApi(selectedProject.id, selectedShotSceneId, shotData);
+      }
+
+      const updatedShots = await getShots(
+        selectedProject.id,
+        selectedShotSceneId
+      );
+      setShots(updatedShots);
+      setShowShotModal(false);
+      setEditingShot(null);
+      setApiStatus('AWS connected');
+    } catch (error) {
+      console.error('Unable to save shot:', error);
+      setShotCreateError(error.message || 'Unable to save shot.');
+    } finally {
+      setIsCreatingShot(false);
+    }
+  }
+
+  function resetShotNumberDraft(shotId) {
+    setShotNumberDrafts(current => {
+      const next = { ...current };
+      delete next[shotId];
+      return next;
+    });
+  }
+
+  async function mutateShot(shot, requestedNumber) {
+    if (!selectedProject || !selectedShotSceneId || shotBusy || isLoadingShots) return;
+    const deleting = requestedNumber === undefined;
+    setIsMutatingShots(true);
+    setShotMutationError('');
+    let saved = false;
+    try {
+      if (deleting) {
+        await deleteShotApi(selectedProject.id, selectedShotSceneId, shot.shotId);
+      } else {
+        await reorderShotApi(selectedProject.id, selectedShotSceneId, shot.shotId, requestedNumber);
+      }
+      saved = true;
+      setShotToDelete(null);
+      setShotNumberDrafts({});
+      setShots(await getShots(selectedProject.id, selectedShotSceneId));
+      setApiStatus('AWS connected');
+    } catch (error) {
+      if (saved) {
+        setShotLoadError('Change saved, but the shot list could not be refreshed. Please try again.');
+      } else {
+        setShotMutationError(error.message || 'Unable to save shot changes.');
+      }
+    } finally {
+      setIsMutatingShots(false);
+    }
+  }
+
+  function saveShotNumber(shot) {
+    const number = Number(shotNumberDrafts[shot.shotId] ?? shot.shotNumber);
+    if (!Number.isInteger(number) || number < 1 || number > shots.length) {
+      setShotMutationError(`Enter a whole number between 1 and ${shots.length}.`);
+      return;
+    }
+    if (number === Number(shot.shotNumber)) {
+      resetShotNumberDraft(shot.shotId);
+      setShotMutationError('');
+      return;
+    }
+    mutateShot(shot, number);
   }
 
   // Create and save a new project through AWS.
@@ -649,6 +860,346 @@ function App() {
     );
   }
 
+  // Render the Shot Lists workspace for the selected project and scene.
+  function renderShotLists() {
+    const selectedScene = scenes.find(
+      (scene) => scene.sceneId === selectedShotSceneId
+    );
+    const completedCount = shots.filter((shot) => shot.status === 'Completed').length;
+    const readyCount = shots.filter((shot) => shot.status === 'Ready').length;
+    const plannedCount = shots.filter((shot) => shot.status === 'Planned').length;
+
+    return (
+      <section>
+        {!selectedProject ? (
+          <>
+            <section className="welcome-row">
+              <div>
+                <div className="eyebrow">PRODUCTION WORKSPACE</div>
+                <h1>Shot Lists</h1>
+                <p>Select a production, then choose one of its scenes to see the shots saved for it.</p>
+              </div>
+            </section>
+
+            <section className="panel" style={{ padding: '28px' }}>
+              <div className="panel-heading">
+                <div>
+                  <h2>Your Productions</h2>
+                  <p>Choose the production whose shot lists you want to manage.</p>
+                </div>
+              </div>
+
+              <div className="project-list" style={{ marginTop: '20px' }}>
+                {isLoading ? (
+                  <p>Loading projects from AWS...</p>
+                ) : loadError ? (
+                  <p style={{ color: '#ff7777' }}>{loadError}</p>
+                ) : projects.length === 0 ? (
+                  <p>No projects found. Create a project first.</p>
+                ) : (
+                  projects.map((project) => (
+                    <div className="project-row" key={project.id}>
+                      <div className={`project-art ${project.color}`}>
+                        {project.name.charAt(0).toUpperCase()}
+                      </div>
+                      <div className="project-details">
+                        <strong>{project.name}</strong>
+                        <small>{project.type}</small>
+                      </div>
+                      <button
+                        className="more-button"
+                        aria-label={`Open shot lists for ${project.name}`}
+                        onClick={() => openProject(project.id, 'Shot Lists')}
+                      >
+                        →
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </section>
+          </>
+        ) : (
+          <>
+            <button
+              className="text-button"
+              onClick={() => {
+                setSelectedProject(null);
+                setScenes([]);
+                setSelectedShotSceneId('');
+                setShots([]);
+                setShotLoadError('');
+              }}
+              disabled={shotBusy}
+              style={{ marginBottom: '24px' }}
+            >
+              ← All Projects
+            </button>
+
+            <section className="welcome-row">
+              <div>
+                <div className="eyebrow">SHOT LIST WORKSPACE</div>
+                <h1>{selectedProject.name}</h1>
+                <p>{selectedProject.type} · Plan the shots for each scene.</p>
+              </div>
+            </section>
+
+            <section className="panel" style={{ padding: '24px', marginTop: '24px' }}>
+              <div style={{ display: 'grid', gap: '10px', maxWidth: '620px' }}>
+                <label htmlFor="shot-scene-selector">SELECT SCENE</label>
+                {isLoadingScenes ? (
+                  <p>Loading scenes from AWS...</p>
+                ) : sceneLoadError ? (
+                  <p style={{ color: '#ff7777' }}>{sceneLoadError}</p>
+                ) : scenes.length === 0 ? (
+                  <div>
+                    <p style={{ margin: 0 }}>This project does not have any scenes yet.</p>
+                    <button
+                      className="text-button"
+                      onClick={() => setActivePage('Scene Breakdown')}
+                      style={{ marginTop: '10px' }}
+                    >
+                      Go to Scene Breakdown →
+                    </button>
+                  </div>
+                ) : (
+                  <select
+                    disabled={shotBusy}
+                    id="shot-scene-selector"
+                    value={selectedShotSceneId}
+                    onChange={(event) => setSelectedShotSceneId(event.target.value)}
+                    style={{ maxWidth: '100%' }}
+                  >
+                    {scenes.map((scene) => (
+                      <option key={scene.sceneId} value={scene.sceneId}>
+                        Scene {String(scene.sceneNumber).padStart(2, '0')} — {scene.heading}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {selectedScene && (
+                  <p style={{ margin: 0, opacity: 0.72, fontSize: '13px' }}>
+                    {selectedScene.location} · {selectedScene.timeOfDay}
+                    {selectedScene.description ? ` · ${selectedScene.description}` : ''}
+                  </p>
+                )}
+              </div>
+            </section>
+
+            {selectedScene && (
+              <>
+                <section className="stats-grid" style={{ marginTop: '24px' }}>
+                  <div className="stat-card">
+                    <div className="stat-top">
+                      <span>TOTAL SHOTS</span>
+                      <span className="stat-icon purple">▤</span>
+                    </div>
+                    <strong>{shots.length}</strong>
+                    <small>In this scene</small>
+                  </div>
+                  <div className="stat-card">
+                    <div className="stat-top">
+                      <span>PLANNED</span>
+                      <span className="stat-icon blue">◷</span>
+                    </div>
+                    <strong>{plannedCount}</strong>
+                    <small>Awaiting preparation</small>
+                  </div>
+                  <div className="stat-card">
+                    <div className="stat-top">
+                      <span>READY</span>
+                      <span className="stat-icon orange">✓</span>
+                    </div>
+                    <strong>{readyCount}</strong>
+                    <small>Ready to shoot</small>
+                  </div>
+                  <div className="stat-card">
+                    <div className="stat-top">
+                      <span>COMPLETED</span>
+                      <span className="stat-icon green">▣</span>
+                    </div>
+                    <strong>{completedCount}</strong>
+                    <small>Shots completed</small>
+                  </div>
+                </section>
+
+                <section className="panel" style={{ padding: '28px', marginTop: '24px' }}>
+                  <div className="panel-heading">
+                    <div>
+                      <h2>Scene Shot List</h2>
+                      <p>
+                        Scene {String(selectedScene.sceneNumber).padStart(2, '0')} · {selectedScene.heading}
+                      </p>
+                    </div>
+                    <button
+                      className="primary-button"
+                      onClick={openShotModal}
+                      disabled={isLoadingShots || shotBusy || !!shotLoadError}
+                    >
+                      <span>＋</span> Add Shot
+                    </button>
+                  </div>
+
+                  <p style={{ fontSize: '12px', opacity: 0.75 }}>Change a shot number and press Enter to reorder. Press Escape to cancel.</p>
+                  {shotMutationError && !shotToDelete && <p role="alert" style={{ color: '#ff7777' }}>{shotMutationError}</p>}
+                  {isMutatingShots && <p role="status">Saving shot changes...</p>}
+                  {shotLoadError && (
+                    <div style={{ marginTop: '20px' }}>
+                      <p role="alert" style={{ color: '#ff7777' }}>{shotLoadError}</p>
+                      <button
+                        className="text-button"
+                        onClick={async () => {
+                          try {
+                            setIsLoadingShots(true);
+                            setShotLoadError('');
+                            const updatedShots = await getShots(
+                              selectedProject.id,
+                              selectedShotSceneId
+                            );
+                            setShots(updatedShots);
+                          } catch (error) {
+                            setShotLoadError(error.message || 'Unable to retrieve shots from AWS.');
+                          } finally {
+                            setIsLoadingShots(false);
+                          }
+                        }}
+                      >
+                        Try again →
+                      </button>
+                    </div>
+                  )}
+
+                  {isLoadingShots ? (
+                    <p style={{ marginTop: '24px' }}>Loading shots from AWS...</p>
+                  ) : shotLoadError ? null : shots.length === 0 ? (
+                    <div
+                      style={{
+                        marginTop: '24px',
+                        padding: '32px',
+                        textAlign: 'center',
+                        border: '1px dashed rgba(255,255,255,0.16)',
+                        borderRadius: '12px'
+                      }}
+                    >
+                      <div style={{ fontSize: '30px', marginBottom: '10px' }}>🎬</div>
+                      <h3>No shots planned for this scene yet</h3>
+                      <p style={{ lineHeight: '1.6' }}>
+                        Start building the visual plan by adding the first shot.
+                      </p>
+                      <button
+                        className="primary-button"
+                        onClick={openShotModal}
+                        style={{ marginTop: '12px' }}
+                      >
+                        ＋ Add First Shot
+                      </button>
+                    </div>
+                  ) : (
+                    <div style={{ display: 'grid', gap: '12px', marginTop: '24px' }}>
+                      {shots.map((shot) => (
+                        <article
+                          key={shot.shotId}
+                          style={{
+                            padding: '20px',
+                            borderRadius: '12px',
+                            background: 'rgba(255,255,255,0.035)',
+                            border: '1px solid rgba(255,255,255,0.08)'
+                          }}
+                        >
+                          <div
+                            style={{
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'flex-start',
+                              gap: '16px',
+                              flexWrap: 'wrap'
+                            }}
+                          >
+                            <div style={{ flex: '1 1 280px' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                <label className="eyebrow" style={{ margin: 0 }} htmlFor={`shot-number-${shot.shotId}`}>SHOT</label>
+                                <input id={`shot-number-${shot.shotId}`} type="number" min="1" max={shots.length} step="1"
+                                  value={shotNumberDrafts[shot.shotId] ?? String(shot.shotNumber)}
+                                  aria-label={`Shot number for ${shot.description}`}
+                                  disabled={shotBusy}
+                                  onFocus={event => event.target.select()}
+                                  onChange={event => {
+                                    setShotNumberDrafts(current => ({ ...current, [shot.shotId]: event.target.value }));
+                                    setShotMutationError('');
+                                  }}
+                                  onKeyDown={event => {
+                                    if (event.key === 'Enter') { event.preventDefault(); saveShotNumber(shot); }
+                                    if (event.key === 'Escape') { resetShotNumberDraft(shot.shotId); setShotMutationError(''); }
+                                  }}
+                                  style={{ width: '68px', padding: '5px 7px', border: '1px solid rgba(255,255,255,0.18)', borderRadius: '6px', background: 'rgba(255,255,255,0.06)', color: 'inherit', fontSize: '13px', fontWeight: 600 }}
+                                />
+                              </div>
+                              <h3 style={{ margin: '8px 0', lineHeight: '1.4' }}>
+                                {shot.description}
+                              </h3>
+                            </div>
+                            <span
+                              style={{
+                                padding: '6px 10px',
+                                borderRadius: '20px',
+                                background: 'rgba(255,255,255,0.08)',
+                                fontSize: '12px',
+                                whiteSpace: 'nowrap'
+                              }}
+                            >
+                              {shot.status}
+                            </span>
+                            <button
+                              type="button"
+                              className="text-button"
+                              disabled={shotBusy}
+                              onClick={() => openEditShotModal(shot)}
+                            >
+                              Edit
+                            </button>
+                            <button type="button" className="text-button" disabled={shotBusy} style={{ color: '#ff7777' }} onClick={() => { setShotMutationError(''); setShotToDelete(shot); }}>Delete</button>
+                          </div>
+
+                          <div
+                            style={{
+                              display: 'grid',
+                              gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))',
+                              gap: '12px',
+                              marginTop: '16px'
+                            }}
+                          >
+                            {[
+                              ['SHOT SIZE', shot.shotSize],
+                              ['CAMERA ANGLE', shot.cameraAngle],
+                              ['MOVEMENT', shot.cameraMovement],
+                              ['LENS', shot.lens]
+                            ].map(([label, value]) => (
+                              <div key={label}>
+                                <div className="eyebrow" style={{ fontSize: '10px' }}>{label}</div>
+                                <div style={{ marginTop: '5px', fontSize: '13px' }}>{value || 'Not specified'}</div>
+                              </div>
+                            ))}
+                          </div>
+
+                          {shot.notes && (
+                            <div style={{ marginTop: '16px', paddingTop: '14px', borderTop: '1px solid rgba(255,255,255,0.08)' }}>
+                              <div className="eyebrow" style={{ fontSize: '10px' }}>PRODUCTION NOTES</div>
+                              <p style={{ margin: '6px 0 0', lineHeight: '1.6', opacity: 0.82 }}>{shot.notes}</p>
+                            </div>
+                          )}
+                        </article>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              </>
+            )}
+          </>
+        )}
+      </section>
+    );
+  }
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -675,14 +1226,26 @@ function App() {
           {navigation.map((item) => (
             <button
               key={item.name}
+              disabled={shotBusy}
               className={`nav-item ${
                 activePage === item.name ? 'active' : ''
               }`}
               onClick={() => {
-                setSelectedProject(null);
-                setScenes([]);
-                setDetailError('');
-                setSceneLoadError('');
+                // Keep the current project and scene context when opening Shot Lists.
+                // This lets filmmakers return to the shots they were already viewing.
+                if (item.name === 'Shot Lists' && selectedProject) {
+                  if (!selectedShotSceneId && scenes.length > 0) {
+                    setSelectedShotSceneId(scenes[0].sceneId);
+                  }
+                } else {
+                  setSelectedProject(null);
+                  setScenes([]);
+                  setSelectedShotSceneId('');
+                  setShots([]);
+                  setShotLoadError('');
+                  setDetailError('');
+                  setSceneLoadError('');
+                }
                 setActivePage(item.name);
               }}
             >
@@ -924,6 +1487,8 @@ function App() {
                 </>
               )}
             </section>
+          ) : activePage === 'Shot Lists' ? (
+            renderShotLists()
           ) : (
             /* MAIN DASHBOARD AND OTHER WORKSPACE PAGES */
             <>
@@ -1517,6 +2082,176 @@ function App() {
                   }
                 >
                   {isUpdatingScene ? 'Saving changes...' : 'Save Changes'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+
+      {/* DELETE SHOT CONFIRMATION MODAL */}
+      {shotToDelete && (
+        <div className="modal-backdrop" onClick={() => { if (!isMutatingShots) { setShotToDelete(null); setShotMutationError(''); } }}>
+          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="delete-shot-title" onClick={event => event.stopPropagation()}>
+            <div className="modal-heading">
+              <div><h2 id="delete-shot-title">Delete shot?</h2><p>Shot {shotToDelete.shotNumber}: {shotToDelete.description}</p></div>
+            </div>
+            <p>This action cannot be undone. Remaining shots will be renumbered automatically.</p>
+            {shotMutationError && <p role="alert" style={{ color: '#ff7777' }}>{shotMutationError}</p>}
+            <div className="modal-actions">
+              <button type="button" className="cancel-button" disabled={isMutatingShots} onClick={() => { setShotToDelete(null); setShotMutationError(''); }}>Cancel</button>
+              <button type="button" className="primary-button" style={{ background: '#a83232' }} disabled={isMutatingShots} onClick={() => mutateShot(shotToDelete)}>{isMutatingShots ? 'Deleting...' : 'Delete Shot'}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* CREATE SHOT MODAL */}
+      {showShotModal && (
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            if (!isCreatingShot) setShowShotModal(false);
+          }}
+        >
+          <div className="modal" onClick={(event) => event.stopPropagation()}>
+            <div className="modal-heading">
+              <div>
+                <h2>{editingShot ? 'Edit shot' : 'Add a shot'}</h2>
+                <p>{editingShot ? `Update shot ${editingShot.shotNumber}.` : `Add a camera setup to ${scenes.find((scene) => scene.sceneId === selectedShotSceneId)?.heading || 'this scene'}.`}</p>
+              </div>
+              <button
+                type="button"
+                disabled={isCreatingShot}
+                onClick={() => setShowShotModal(false)}
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={createShot}>
+              <label htmlFor="shot-description">SHOT DESCRIPTION</label>
+              <textarea
+                id="shot-description"
+                rows="3"
+                placeholder="Describe what the camera should capture."
+                value={shotDescription}
+                onChange={(event) => setShotDescription(event.target.value)}
+                required
+                disabled={isCreatingShot}
+                style={{ width: '100%', resize: 'vertical', boxSizing: 'border-box' }}
+              />
+
+              <label htmlFor="shot-size">SHOT SIZE</label>
+              <select
+                id="shot-size"
+                value={shotSize}
+                onChange={(event) => setShotSize(event.target.value)}
+                disabled={isCreatingShot}
+              >
+                {shotSize && !["Extreme Wide", "Wide", "Medium Wide", "Medium", "Medium Close-up", "Close-up", "Extreme Close-up", "Insert / Detail"].includes(shotSize) && <option>{shotSize}</option>}
+                <option>Extreme Wide</option>
+                <option>Wide</option>
+                <option>Medium Wide</option>
+                <option>Medium</option>
+                <option>Medium Close-up</option>
+                <option>Close-up</option>
+                <option>Extreme Close-up</option>
+                <option>Insert / Detail</option>
+              </select>
+
+              <label htmlFor="shot-camera-angle">CAMERA ANGLE</label>
+              <select
+                id="shot-camera-angle"
+                value={shotCameraAngle}
+                onChange={(event) => setShotCameraAngle(event.target.value)}
+                disabled={isCreatingShot}
+              >
+                {shotCameraAngle && !["Eye Level", "High Angle", "Low Angle", "Overhead", "Dutch Angle", "POV"].includes(shotCameraAngle) && <option>{shotCameraAngle}</option>}
+                <option>Eye Level</option>
+                <option>High Angle</option>
+                <option>Low Angle</option>
+                <option>Overhead</option>
+                <option>Dutch Angle</option>
+                <option>POV</option>
+              </select>
+
+              <label htmlFor="shot-camera-movement">CAMERA MOVEMENT</label>
+              <select
+                id="shot-camera-movement"
+                value={shotCameraMovement}
+                onChange={(event) => setShotCameraMovement(event.target.value)}
+                disabled={isCreatingShot}
+              >
+                {shotCameraMovement && !["Static", "Slow Push In", "Pan", "Tilt", "Dolly", "Tracking", "Handheld", "Crane", "Zoom"].includes(shotCameraMovement) && <option>{shotCameraMovement}</option>}
+                <option>Static</option>
+                <option>Slow Push In</option>
+                <option>Pan</option>
+                <option>Tilt</option>
+                <option>Dolly</option>
+                <option>Tracking</option>
+                <option>Handheld</option>
+                <option>Crane</option>
+                <option>Zoom</option>
+              </select>
+
+              <label htmlFor="shot-lens">LENS / FOCAL LENGTH</label>
+              <input
+                id="shot-lens"
+                placeholder="e.g. 24mm, 50mm, 85mm"
+                value={shotLens}
+                onChange={(event) => setShotLens(event.target.value)}
+                disabled={isCreatingShot}
+              />
+
+              <label htmlFor="shot-status">SHOT STATUS</label>
+              <select
+                id="shot-status"
+                value={shotStatus}
+                onChange={(event) => setShotStatus(event.target.value)}
+                disabled={isCreatingShot}
+              >
+                {shotStatus && !["Planned", "Ready", "Completed"].includes(shotStatus) && <option>{shotStatus}</option>}
+                <option>Planned</option>
+                <option>Ready</option>
+                <option>Completed</option>
+              </select>
+
+              <label htmlFor="shot-notes">PRODUCTION NOTES</label>
+              <textarea
+                id="shot-notes"
+                rows="3"
+                placeholder="Lighting, blocking, performance, or other production notes."
+                value={shotNotes}
+                onChange={(event) => setShotNotes(event.target.value)}
+                disabled={isCreatingShot}
+                style={{ width: '100%', resize: 'vertical', boxSizing: 'border-box' }}
+              />
+
+              <p style={{ fontSize: '12px', opacity: 0.7 }}>
+                Shot numbers are assigned automatically within each scene.
+              </p>
+
+              {shotCreateError && (
+                <p role="alert" style={{ color: '#ff7777' }}>{shotCreateError}</p>
+              )}
+
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="cancel-button"
+                  onClick={() => setShowShotModal(false)}
+                  disabled={isCreatingShot}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="primary-button"
+                  disabled={isCreatingShot || !shotDescription.trim()}
+                >
+                  {isCreatingShot ? 'Saving...' : editingShot ? 'Save Changes' : 'Save Shot'}
                 </button>
               </div>
             </form>

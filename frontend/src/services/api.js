@@ -1,4 +1,3 @@
-
 const API_BASE_URL =
   "https://uq8tforcsa.execute-api.us-east-2.amazonaws.com";
 
@@ -149,6 +148,116 @@ export async function reorderScene(projectId, sceneId, sceneNumber) {
         "Content-Type": "application/json"
       },
       body: JSON.stringify({ sceneNumber })
+    }
+  );
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(
+      data.message || `API request failed: ${response.status}`
+    );
+  }
+
+  return data;
+}
+
+// Retrieve all shots belonging to a scene
+export async function getShots(projectId, sceneId) {
+  const response = await fetch(
+    `${API_BASE_URL}/projects/${encodeURIComponent(projectId)}/scenes/${encodeURIComponent(sceneId)}/shots`
+  );
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(
+      data.message || `API request failed: ${response.status}`
+    );
+  }
+
+  return data.shots || [];
+}
+
+// Create a new shot within a scene
+export async function createShot(projectId, sceneId, shotData) {
+  const response = await fetch(
+    `${API_BASE_URL}/projects/${encodeURIComponent(projectId)}/scenes/${encodeURIComponent(sceneId)}/shots`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(shotData)
+    }
+  );
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(
+      data.message || `API request failed: ${response.status}`
+    );
+  }
+
+  return data;
+}
+
+// Update an existing shot within a scene
+export async function updateShot(projectId, sceneId, shotId, shotData) {
+  const response = await fetch(
+    `${API_BASE_URL}/projects/${encodeURIComponent(projectId)}/scenes/${encodeURIComponent(sceneId)}/shots/${encodeURIComponent(shotId)}`,
+    {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(shotData)
+    }
+  );
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(
+      data.message || `API request failed: ${response.status}`
+    );
+  }
+
+  return data;
+}
+
+
+// Delete an existing shot within a scene
+export async function deleteShot(projectId, sceneId, shotId) {
+  const response = await fetch(
+    `${API_BASE_URL}/projects/${encodeURIComponent(projectId)}/scenes/${encodeURIComponent(sceneId)}/shots/${encodeURIComponent(shotId)}`,
+    {
+      method: "DELETE"
+    }
+  );
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(
+      data.message || `API request failed: ${response.status}`
+    );
+  }
+
+  return data;
+}
+
+// Change the position of a shot within a scene
+export async function reorderShot(projectId, sceneId, shotId, shotNumber) {
+  const response = await fetch(
+    `${API_BASE_URL}/projects/${encodeURIComponent(projectId)}/scenes/${encodeURIComponent(sceneId)}/shots/${encodeURIComponent(shotId)}/reorder`,
+    {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ shotNumber })
     }
   );
 
