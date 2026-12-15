@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react';
 import {
+  getVisualBible,
+  updateVisualBible,
   getProjects,
   getProject,
   createProject as createProjectApi,
@@ -30,7 +32,32 @@ const navigation = [
 
 const projectColors = ['purple', 'blue', 'orange', 'green'];
 
+
+const creativeFields = {"bible": ["visualStyle", "genre", "aspectRatio", "colorPalette", "lightingPhilosophy", "emotionalAtmosphere", "timePeriod", "visualInfluences", "productionDesign", "storyboardStyle", "additionalVisualDirection"], "scene": ["locationAppearance", "lightingDirection", "colorPalette", "emotionalTone", "characters", "characterAppearance", "wardrobe", "productionDesign", "weather", "visualAtmosphere", "additionalVisualDirection"], "shot": ["composition", "subjectPlacement", "lightingDirection", "depthOfField", "emotionalTone", "subjectAction", "facialExpression", "foregroundElements", "backgroundElements", "colorPalette", "additionalVisualDirection"]};
+function creativeValues(type, source = {}) {
+  return Object.fromEntries(creativeFields[type].map(key => [key, source?.[key] ?? (key === 'storyboardStyle' ? 'Black-and-white pencil sketch' : '')]));
+}
+function CreativeFields({ type, values, onChange, disabled, prefix }) {
+  return <details className="creative-fields" open={type === 'bible' ? true : undefined}>
+    <summary>{type === 'bible' ? 'Project visual identity' : 'Visual direction (optional)'}</summary>
+    <p> {type === 'bible' ? 'Define the visual identity of this production.' : 'Leave fields blank to use applicable broader creative direction when storyboards are generated.'}</p>
+    <div className="creative-grid">{creativeFields[type].map(key => <div key={key}>
+      <label htmlFor={`${prefix}-${key}`}>{key.replace(/([A-Z])/g, ' $1').toUpperCase()}</label>
+      <textarea id={`${prefix}-${key}`} rows={2} maxLength={5000} value={values[key] ?? ''} disabled={disabled} onChange={event => onChange(current => ({...current, [key]: event.target.value}))} />
+    </div>)}</div>
+  </details>;
+}
+
 function App() {
+  const [bible, setBible] = useState(() => creativeValues("bible"));
+  const [bibleBusy, setBibleBusy] = useState(false);
+  const [bibleError, setBibleError] = useState("");
+  const [bibleSaved, setBibleSaved] = useState("");
+  const [showBible, setShowBible] = useState(false);
+  const [bibleProjectId, setBibleProjectId] = useState("");
+  const [sceneVisual, setSceneVisual] = useState({});
+  const [editSceneVisual, setEditSceneVisual] = useState({});
+  const [shotVisual, setShotVisual] = useState({});
   const [projects, setProjects] = useState([]);
   const [activePage, setActivePage] = useState('Overview');
 
@@ -94,7 +121,7 @@ function App() {
   const [projectName, setProjectName] = useState('');
   const [projectType, setProjectType] = useState('Short Film');
 
-  const [apiStatus, setApiStatus] = useState('Connecting to AWS...');
+  const [apiStatus, setApiStatus] = useState('Connecting to ProductionDesk...');
   const [isLoading, setIsLoading] = useState(true);
   const [isCreating, setIsCreating] = useState(false);
   const [createError, setCreateError] = useState('');
@@ -114,19 +141,27 @@ function App() {
           name: project.title,
           type: project.projectType,
           status: project.status,
-          progress: 0,
-          scenes: 0,
+          scenes: null,
           color: projectColors[index % projectColors.length],
           description: project.description,
           createdAt: project.createdAt
         }));
 
-        setProjects(formattedProjects);
-        setApiStatus('AWS connected');
+        const projectsWithCounts = await Promise.all(formattedProjects.map(async project => {
+          try {
+            const projectScenes = await getScenes(project.id);
+            return { ...project, scenes: projectScenes.length };
+          } catch (error) {
+            console.error('Unable to load scene count:', error);
+            return project;
+          }
+        }));
+        setProjects(projectsWithCounts);
+        setApiStatus('Connected');
       } catch (error) {
         console.error('Unable to load projects:', error);
         setApiStatus('API connection failed');
-        setLoadError('Unable to load projects from AWS. Please try again.');
+        setLoadError('Unable to load projects from ProductionDesk. Please try again.');
       } finally {
         setIsLoading(false);
       }
@@ -138,11 +173,12 @@ function App() {
   // Load shots whenever the selected project or scene changes in Shot Lists.
   useEffect(() => {
     let isCurrentRequest = true;
-    setShotNumberDrafts({});
-    setShotMutationError('');
-    setShotToDelete(null);
-
     async function loadShots() {
+      await Promise.resolve();
+      if (!isCurrentRequest) return;
+      setShotNumberDrafts({});
+      setShotMutationError('');
+      setShotToDelete(null);
       if (
         activePage !== 'Shot Lists' ||
         !selectedProject?.id ||
@@ -268,6 +304,7 @@ function App() {
       ) + 1;
 
     setSceneNumber(String(nextNumber));
+    setSceneVisual(creativeValues("scene"));
     setSceneHeading('');
     setSceneLocation('');
     setSceneTimeOfDay('Day');
@@ -278,6 +315,7 @@ function App() {
 
   // Open the edit form with the selected scene's current information.
   function openEditSceneModal(scene) {
+    setEditSceneVisual(creativeValues("scene", scene.visualDirection));
     setEditingScene(scene);
     setEditSceneHeading(scene.heading || '');
     setEditSceneLocation(scene.location || '');
@@ -301,7 +339,8 @@ function App() {
         location: editSceneLocation.trim(),
         timeOfDay: editSceneTimeOfDay,
         description: editSceneDescription.trim(),
-        status: editSceneStatus
+        status: editSceneStatus,
+        visualDirection: editSceneVisual
       });
 
       const updatedScenes = await getScenes(selectedProject.id);
@@ -446,7 +485,8 @@ function App() {
         heading: sceneHeading.trim(),
         location: sceneLocation.trim(),
         timeOfDay: sceneTimeOfDay,
-        description: sceneDescription.trim()
+        description: sceneDescription.trim(),
+        visualDirection: sceneVisual
       });
 
       const updatedScenes = await getScenes(selectedProject.id);
@@ -473,6 +513,7 @@ function App() {
 
   // Open the form for a new shot in the selected scene.
   function openShotModal() {
+    setShotVisual(creativeValues("shot"));
     setEditingShot(null);
     setShotDescription('');
     setShotSize('Medium');
@@ -486,6 +527,7 @@ function App() {
   }
 
   function openEditShotModal(shot) {
+    setShotVisual(creativeValues("shot", shot.visualDirection));
     setEditingShot(shot);
     setShotDescription(shot.description || '');
     setShotSize(shot.shotSize || 'Medium');
@@ -520,7 +562,8 @@ function App() {
         cameraMovement: shotCameraMovement,
         lens: shotLens.trim(),
         notes: shotNotes.trim(),
-        status: shotStatus
+        status: shotStatus,
+        visualDirection: shotVisual
       };
 
       if (editingShot) {
@@ -616,7 +659,6 @@ function App() {
         name: result.title,
         type: result.projectType,
         status: result.status,
-        progress: 0,
         scenes: 0,
         color: 'green',
         description: result.description,
@@ -638,6 +680,32 @@ function App() {
     }
   }
 
+  async function openBible() {
+    if (!selectedProject || bibleBusy) return;
+    const id = selectedProject.id;
+    setBibleProjectId(id);
+    setShowBible(true);
+    setBibleBusy(true);
+    setBibleError('');
+    setBibleSaved('');
+    try {
+      const data = await getVisualBible(id);
+      setBible(creativeValues('bible', data.visualBible ?? data));
+      setBibleSaved('Loaded');
+    } catch (error) { setBibleError(error.message); }
+    finally { setBibleBusy(false); }
+  }
+  async function saveBible(event) {
+    event.preventDefault();
+    if (bibleBusy || !bibleSaved) return;
+    setBibleBusy(true);
+    setBibleError('');
+    try {
+      await updateVisualBible(bibleProjectId, bible);
+      setBibleSaved('Saved to AWS');
+    } catch (error) { setBibleError(error.message); }
+    finally { setBibleBusy(false); }
+  }
   function formatDate(dateString) {
     if (!dateString) return 'Not available';
 
@@ -677,7 +745,7 @@ function App() {
         </div>
 
         {reorderSceneError && (
-          <p role="alert" style={{ color: '#ff7777', marginTop: '16px' }}>
+          <p role="alert" style={{ color: '#b91c1c', marginTop: '16px' }}>
             {reorderSceneError}
           </p>
         )}
@@ -686,7 +754,7 @@ function App() {
           <p style={{ marginTop: '24px' }}>Loading scenes from AWS...</p>
         ) : sceneLoadError ? (
           <div style={{ marginTop: '24px' }}>
-            <p style={{ color: '#ff7777' }}>{sceneLoadError}</p>
+            <p style={{ color: '#b91c1c' }}>{sceneLoadError}</p>
             <button
               className="text-button"
               onClick={async () => {
@@ -722,7 +790,7 @@ function App() {
               marginTop: '24px',
               padding: '28px',
               textAlign: 'center',
-              border: '1px dashed rgba(255,255,255,0.16)',
+              border: '1px dashed #cbd5e1',
               borderRadius: '12px'
             }}
           >
@@ -746,8 +814,8 @@ function App() {
                 style={{
                   padding: '18px 20px',
                   borderRadius: '12px',
-                  background: 'rgba(255,255,255,0.035)',
-                  border: '1px solid rgba(255,255,255,0.08)'
+                  background: '#f8fafc',
+                  border: '1px solid #e2e8f0'
                 }}
               >
                 <div
@@ -802,9 +870,9 @@ function App() {
                         style={{
                           width: '68px',
                           padding: '5px 7px',
-                          border: '1px solid rgba(255,255,255,0.18)',
+                          border: '1px solid #cbd5e1',
                           borderRadius: '6px',
-                          background: 'rgba(255,255,255,0.06)',
+                          background: '#ffffff',
                           color: 'inherit',
                           fontSize: '13px',
                           fontWeight: 600
@@ -824,7 +892,7 @@ function App() {
                       style={{
                         padding: '6px 10px',
                         borderRadius: '20px',
-                        background: 'rgba(255,255,255,0.08)',
+                        background: '#e2e8f0',
                         fontSize: '12px'
                       }}
                     >
@@ -841,7 +909,7 @@ function App() {
                       className="text-button"
                       onClick={() => openDeleteSceneModal(scene)}
                       disabled={isUpdatingScene || isDeletingScene || isReorderingScene}
-                      style={{ color: '#ff7777' }}
+                      style={{ color: '#b91c1c' }}
                     >
                       Delete
                     </button>
@@ -893,7 +961,7 @@ function App() {
                 {isLoading ? (
                   <p>Loading projects from AWS...</p>
                 ) : loadError ? (
-                  <p style={{ color: '#ff7777' }}>{loadError}</p>
+                  <p style={{ color: '#b91c1c' }}>{loadError}</p>
                 ) : projects.length === 0 ? (
                   <p>No projects found. Create a project first.</p>
                 ) : (
@@ -950,7 +1018,7 @@ function App() {
                 {isLoadingScenes ? (
                   <p>Loading scenes from AWS...</p>
                 ) : sceneLoadError ? (
-                  <p style={{ color: '#ff7777' }}>{sceneLoadError}</p>
+                  <p style={{ color: '#b91c1c' }}>{sceneLoadError}</p>
                 ) : scenes.length === 0 ? (
                   <div>
                     <p style={{ margin: 0 }}>This project does not have any scenes yet.</p>
@@ -994,7 +1062,7 @@ function App() {
                       <span>TOTAL SHOTS</span>
                       <span className="stat-icon purple">▤</span>
                     </div>
-                    <strong>{shots.length}</strong>
+                    <strong>{isLoadingShots || shotLoadError ? '—' : shots.length}</strong>
                     <small>In this scene</small>
                   </div>
                   <div className="stat-card">
@@ -1002,7 +1070,7 @@ function App() {
                       <span>PLANNED</span>
                       <span className="stat-icon blue">◷</span>
                     </div>
-                    <strong>{plannedCount}</strong>
+                    <strong>{isLoadingShots || shotLoadError ? '—' : plannedCount}</strong>
                     <small>Awaiting preparation</small>
                   </div>
                   <div className="stat-card">
@@ -1010,7 +1078,7 @@ function App() {
                       <span>READY</span>
                       <span className="stat-icon orange">✓</span>
                     </div>
-                    <strong>{readyCount}</strong>
+                    <strong>{isLoadingShots || shotLoadError ? '—' : readyCount}</strong>
                     <small>Ready to shoot</small>
                   </div>
                   <div className="stat-card">
@@ -1018,7 +1086,7 @@ function App() {
                       <span>COMPLETED</span>
                       <span className="stat-icon green">▣</span>
                     </div>
-                    <strong>{completedCount}</strong>
+                    <strong>{isLoadingShots || shotLoadError ? '—' : completedCount}</strong>
                     <small>Shots completed</small>
                   </div>
                 </section>
@@ -1041,11 +1109,11 @@ function App() {
                   </div>
 
                   <p style={{ fontSize: '12px', opacity: 0.75 }}>Change a shot number and press Enter to reorder. Press Escape to cancel.</p>
-                  {shotMutationError && !shotToDelete && <p role="alert" style={{ color: '#ff7777' }}>{shotMutationError}</p>}
+                  {shotMutationError && !shotToDelete && <p role="alert" style={{ color: '#b91c1c' }}>{shotMutationError}</p>}
                   {isMutatingShots && <p role="status">Saving shot changes...</p>}
                   {shotLoadError && (
                     <div style={{ marginTop: '20px' }}>
-                      <p role="alert" style={{ color: '#ff7777' }}>{shotLoadError}</p>
+                      <p role="alert" style={{ color: '#b91c1c' }}>{shotLoadError}</p>
                       <button
                         className="text-button"
                         onClick={async () => {
@@ -1077,7 +1145,7 @@ function App() {
                         marginTop: '24px',
                         padding: '32px',
                         textAlign: 'center',
-                        border: '1px dashed rgba(255,255,255,0.16)',
+                        border: '1px dashed #cbd5e1',
                         borderRadius: '12px'
                       }}
                     >
@@ -1102,8 +1170,8 @@ function App() {
                           style={{
                             padding: '20px',
                             borderRadius: '12px',
-                            background: 'rgba(255,255,255,0.035)',
-                            border: '1px solid rgba(255,255,255,0.08)'
+                            background: '#f8fafc',
+                            border: '1px solid #e2e8f0'
                           }}
                         >
                           <div
@@ -1131,7 +1199,7 @@ function App() {
                                     if (event.key === 'Enter') { event.preventDefault(); saveShotNumber(shot); }
                                     if (event.key === 'Escape') { resetShotNumberDraft(shot.shotId); setShotMutationError(''); }
                                   }}
-                                  style={{ width: '68px', padding: '5px 7px', border: '1px solid rgba(255,255,255,0.18)', borderRadius: '6px', background: 'rgba(255,255,255,0.06)', color: 'inherit', fontSize: '13px', fontWeight: 600 }}
+                                  style={{ width: '68px', padding: '5px 7px', border: '1px solid #cbd5e1', borderRadius: '6px', background: '#ffffff', color: 'inherit', fontSize: '13px', fontWeight: 600 }}
                                 />
                               </div>
                               <h3 style={{ margin: '8px 0', lineHeight: '1.4' }}>
@@ -1142,7 +1210,7 @@ function App() {
                               style={{
                                 padding: '6px 10px',
                                 borderRadius: '20px',
-                                background: 'rgba(255,255,255,0.08)',
+                                background: '#e2e8f0',
                                 fontSize: '12px',
                                 whiteSpace: 'nowrap'
                               }}
@@ -1157,7 +1225,7 @@ function App() {
                             >
                               Edit
                             </button>
-                            <button type="button" className="text-button" disabled={shotBusy} style={{ color: '#ff7777' }} onClick={() => { setShotMutationError(''); setShotToDelete(shot); }}>Delete</button>
+                            <button type="button" className="text-button" disabled={shotBusy} style={{ color: '#b91c1c' }} onClick={() => { setShotMutationError(''); setShotToDelete(shot); }}>Delete</button>
                           </div>
 
                           <div
@@ -1182,7 +1250,7 @@ function App() {
                           </div>
 
                           {shot.notes && (
-                            <div style={{ marginTop: '16px', paddingTop: '14px', borderTop: '1px solid rgba(255,255,255,0.08)' }}>
+                            <div style={{ marginTop: '16px', paddingTop: '14px', borderTop: '1px solid #e2e8f0' }}>
                               <div className="eyebrow" style={{ fontSize: '10px' }}>PRODUCTION NOTES</div>
                               <p style={{ margin: '6px 0 0', lineHeight: '1.6', opacity: 0.82 }}>{shot.notes}</p>
                             </div>
@@ -1206,8 +1274,8 @@ function App() {
         <div className="brand">
           <div className="brand-icon">P</div>
           <div>
-            <h2>PRODUCTION<span>DESK</span></h2>
-            <small>FILM MANAGEMENT</small>
+            <h2>PRODUCTIONDESK</h2>
+            <small>CINEMATOGRAPHY MANAGEMENT SYSTEM</small>
           </div>
         </div>
 
@@ -1300,7 +1368,7 @@ function App() {
               {isLoadingDetails ? (
                 <div className="panel" style={{ padding: '32px' }}>
                   <h2>Loading project...</h2>
-                  <p>Retrieving project information from AWS.</p>
+                  <p>Retrieving project information.....</p>
                 </div>
               ) : detailError ? (
                 <div className="panel" style={{ padding: '32px' }}>
@@ -1361,7 +1429,7 @@ function App() {
                         <span>SCENES</span>
                         <span className="stat-icon orange">▥</span>
                       </div>
-                      <strong>{scenes.length}</strong>
+                      <strong>{isLoadingScenes || sceneLoadError ? '—' : scenes.length}</strong>
                       <small>Scenes added so far</small>
                     </div>
 
@@ -1377,6 +1445,9 @@ function App() {
                     </div>
                   </section>
 
+                  <section className="panel" style={{marginTop: 24}}>
+                    <div className="panel-heading"><div><h2>Visual Bible</h2><p>Define the creative direction for this production.</p></div><button className="primary-button" onClick={openBible}>Open Visual Bible</button></div>
+                  </section>
                   {renderSceneBreakdown()}
 
                   <section
@@ -1489,6 +1560,11 @@ function App() {
             </section>
           ) : activePage === 'Shot Lists' ? (
             renderShotLists()
+          ) : !['Overview', 'My Projects'].includes(activePage) ? (
+            <section className="panel" style={{ padding: '28px' }}>
+              <h1>{activePage}</h1>
+              <p>This workspace is not yet available.</p>
+            </section>
           ) : (
             /* MAIN DASHBOARD AND OTHER WORKSPACE PAGES */
             <>
@@ -1497,7 +1573,7 @@ function App() {
                   <div className="eyebrow">YOUR PRODUCTION WORKSPACE</div>
                   <h1>
                     {activePage === 'Overview'
-                      ? 'Good evening.'
+                      ? 'Production Overview'
                       : activePage}
                   </h1>
                   <p>
@@ -1521,11 +1597,11 @@ function App() {
               <section className="stats-grid">
                 <div className="stat-card">
                   <div className="stat-top">
-                    <span>ACTIVE PROJECTS</span>
+                    <span>TOTAL PROJECTS</span>
                     <span className="stat-icon purple">▤</span>
                   </div>
                   <strong>
-                    {projects.length.toString().padStart(2, '0')}
+                    {isLoading || loadError ? '—' : projects.length.toString().padStart(2, '0')}
                   </strong>
                   <small>Across your workspace</small>
                 </div>
@@ -1536,12 +1612,11 @@ function App() {
                     <span className="stat-icon blue">▥</span>
                   </div>
                   <strong>
-                    {projects.reduce(
-                      (total, project) => total + project.scenes,
-                      0
-                    )}
+                    {isLoading || loadError || projects.some(project => project.scenes === null)
+                      ? '—'
+                      : projects.reduce((total, project) => total + project.scenes, 0)}
                   </strong>
-                  <small>Across all projects currently loaded</small>
+                  <small>Across all projects</small>
                 </div>
 
                 <div className="stat-card">
@@ -1549,8 +1624,8 @@ function App() {
                     <span>SHOOTING DAYS</span>
                     <span className="stat-icon orange">▦</span>
                   </div>
-                  <strong>04</strong>
-                  <small>Scheduled this month</small>
+                  <strong>—</strong>
+                  <small>Calendar not yet available</small>
                 </div>
 
                 <div className="stat-card">
@@ -1558,8 +1633,8 @@ function App() {
                     <span>CREW MEMBERS</span>
                     <span className="stat-icon green">♙</span>
                   </div>
-                  <strong>12</strong>
-                  <small>Across all productions</small>
+                  <strong>—</strong>
+                  <small>Crew management not yet available</small>
                 </div>
               </section>
 
@@ -1567,7 +1642,7 @@ function App() {
                 <div className="panel projects-panel">
                   <div className="panel-heading">
                     <div>
-                      <h2>Active Productions</h2>
+                      <h2>Productions</h2>
                       <p>Your current film projects</p>
                     </div>
 
@@ -1596,24 +1671,13 @@ function App() {
                           <div className="project-details">
                             <strong>{project.name}</strong>
                             <small>
-                              {project.type} · {project.scenes} scenes
+                              {project.type} · {project.scenes === null ? 'Scene count unavailable' : `${project.scenes} scenes`}
                             </small>
                           </div>
 
                           <div className="project-progress">
-                            <div className="progress-label">
-                              <span>{project.status}</span>
-                              <strong>{project.progress}%</strong>
-                            </div>
-
-                            <div className="progress-track">
-                              <div
-                                className={`progress-fill ${project.color}`}
-                                style={{
-                                  width: `${project.progress}%`
-                                }}
-                              />
-                            </div>
+                            <div className="progress-label"><span>{project.status}</span></div>
+                            <small>Progress not yet calculated</small>
                           </div>
 
                           <button
@@ -1645,54 +1709,14 @@ function App() {
                   </div>
 
                   <div className="schedule-list">
-                    <div className="schedule-item">
-                      <div className="date-box">
-                        <small>DEC</small>
-                        <strong>12</strong>
-                      </div>
-                      <div>
-                        <strong>Apartment Interior</strong>
-                        <small>Tomorrow · Scene 04</small>
-                        <small className="schedule-time">
-                          9:00 AM – 5:00 PM
-                        </small>
-                      </div>
-                    </div>
-
-                    <div className="schedule-item">
-                      <div className="date-box">
-                        <small>DEC</small>
-                        <strong>15</strong>
-                      </div>
-                      <div>
-                        <strong>Location Scouting</strong>
-                        <small>The Last Witness</small>
-                        <small className="schedule-time">
-                          10:00 AM – 1:00 PM
-                        </small>
-                      </div>
-                    </div>
-
-                    <div className="schedule-item">
-                      <div className="date-box">
-                        <small>DEC</small>
-                        <strong>18</strong>
-                      </div>
-                      <div>
-                        <strong>Production Meeting</strong>
-                        <small>Tomorrow</small>
-                        <small className="schedule-time">
-                          2:00 PM – 3:00 PM
-                        </small>
-                      </div>
-                    </div>
-                  </div>
+                     <p>Production scheduling is not yet available.</p>
+                   </div>
                 </div>
               </section>
 
               <section className="bottom-panel">
                 <div>
-                  <div className="eyebrow">PRODUCTION DESK</div>
+                  <div className="eyebrow">PRODUCTIONDESK</div>
                   <h2>Every great film starts with a plan.</h2>
                   <p>
                     Bring your creative vision together.
@@ -1706,6 +1730,15 @@ function App() {
         </div>
       </main>
 
+      {showBible && <div className="modal-backdrop"><div className="modal creative-modal" role="dialog" aria-modal="true" aria-label="Visual Bible">
+        <div className="modal-heading"><div><h2>Visual Bible</h2><p>Project-wide creative direction</p></div><button disabled={bibleBusy} onClick={() => setShowBible(false)}>Close</button></div>
+        <form onSubmit={saveBible}>
+          <CreativeFields type="bible" values={bible} onChange={setBible} disabled={bibleBusy || !bibleSaved} prefix="bible" />
+          {bibleError && <p role="alert">{bibleError}</p>}
+          {bibleSaved && <p role="status">{bibleSaved}</p>}
+          <div className="modal-actions"><button type="button" className="cancel-button" disabled={bibleBusy} onClick={() => setShowBible(false)}>Close</button><button className="primary-button" disabled={bibleBusy || !bibleSaved}>{bibleBusy ? 'Working...' : 'Save Visual Bible'}</button></div>
+        </form>
+      </div></div>}
       {/* CREATE PROJECT MODAL */}
       {showModal && (
         <div
@@ -1760,7 +1793,7 @@ function App() {
               </select>
 
               {createError && (
-                <p style={{ color: '#ff7777' }}>{createError}</p>
+                <p style={{ color: '#b91c1c' }}>{createError}</p>
               )}
 
               <div className="modal-actions">
@@ -1878,8 +1911,9 @@ function App() {
                 }}
               />
 
+              <CreativeFields type="scene" values={sceneVisual} onChange={setSceneVisual} disabled={isCreatingScene} prefix="new-scene" />
               {sceneCreateError && (
-                <p style={{ color: '#ff7777' }}>{sceneCreateError}</p>
+                <p style={{ color: '#b91c1c' }}>{sceneCreateError}</p>
               )}
 
               <div className="modal-actions">
@@ -1946,11 +1980,11 @@ function App() {
             </div>
 
             <p style={{ lineHeight: '1.6' }}>
-              This action cannot be undone. Are you sure you want to delete this scene?
+              This action permanently deletes this scene and all of its shots. It cannot be undone.
             </p>
 
             {deleteSceneError && (
-              <p style={{ color: '#ff7777' }}>{deleteSceneError}</p>
+              <p style={{ color: '#b91c1c' }}>{deleteSceneError}</p>
             )}
 
             <div className="modal-actions">
@@ -2059,8 +2093,9 @@ function App() {
                 <option>Completed</option>
               </select>
 
+              <CreativeFields type="scene" values={editSceneVisual} onChange={setEditSceneVisual} disabled={isUpdatingScene} prefix="edit-scene" />
               {editSceneError && (
-                <p style={{ color: '#ff7777' }}>{editSceneError}</p>
+                <p style={{ color: '#b91c1c' }}>{editSceneError}</p>
               )}
 
               <div className="modal-actions">
@@ -2098,7 +2133,7 @@ function App() {
               <div><h2 id="delete-shot-title">Delete shot?</h2><p>Shot {shotToDelete.shotNumber}: {shotToDelete.description}</p></div>
             </div>
             <p>This action cannot be undone. Remaining shots will be renumbered automatically.</p>
-            {shotMutationError && <p role="alert" style={{ color: '#ff7777' }}>{shotMutationError}</p>}
+            {shotMutationError && <p role="alert" style={{ color: '#b91c1c' }}>{shotMutationError}</p>}
             <div className="modal-actions">
               <button type="button" className="cancel-button" disabled={isMutatingShots} onClick={() => { setShotToDelete(null); setShotMutationError(''); }}>Cancel</button>
               <button type="button" className="primary-button" style={{ background: '#a83232' }} disabled={isMutatingShots} onClick={() => mutateShot(shotToDelete)}>{isMutatingShots ? 'Deleting...' : 'Delete Shot'}</button>
@@ -2233,8 +2268,9 @@ function App() {
                 Shot numbers are assigned automatically within each scene.
               </p>
 
+              <CreativeFields type="shot" values={shotVisual} onChange={setShotVisual} disabled={isCreatingShot} prefix="shot" />
               {shotCreateError && (
-                <p role="alert" style={{ color: '#ff7777' }}>{shotCreateError}</p>
+                <p role="alert" style={{ color: '#b91c1c' }}>{shotCreateError}</p>
               )}
 
               <div className="modal-actions">
