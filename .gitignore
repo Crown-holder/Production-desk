@@ -22,3 +22,33 @@ npm-debug.log*
 # Editor settings
 .vscode/*
 !.vscode/extensions.json
+
+# Backend dependencies
+node_modules/
+
+# Lambda deployment packages
+*.zip
+deployment-temp/
+
+# Environment credentials
+.env
+.env.*
+!.env.example
+
+# Temporary backups
+*.backup
+
+# Backend dependencies
+node_modules/
+
+# Lambda deployment packages
+*.zip
+deployment-temp/
+
+# Environment credentials
+.env
+.env.*
+!.env.example
+
+# Temporary backups
+*.backup
